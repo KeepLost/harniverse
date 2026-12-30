@@ -1,7 +1,8 @@
 /**
  * The one-shot app's ordinary command-line provider over a real Loader tree:
- * the task becomes injected runner config, while help and usage errors leave
- * the consumer pending.
+ * the task and per-run controls become injected runner config, a subcommand
+ * publishes its list operation, while help and usage errors leave the
+ * consumer pending.
  */
 
 import { mkdtempSync, writeFileSync } from 'node:fs'
@@ -52,7 +53,14 @@ export const apply = ctx => globalThis.__headlessStartupApply(ctx)
     `  name: ${rowUrl}`,
     `  inject: [${HEADLESS_STARTUP_SERVICE}]`,
     '  config:',
+    '    operation: !!js ctx.headlessStartup.operation',
     '    task: !!js ctx.headlessStartup.task',
+    '    sessionId: !!js ctx.headlessStartup.sessionId',
+    '    json: !!js ctx.headlessStartup.json',
+    '    progress: !!js ctx.headlessStartup.progress',
+    '    model: !!js ctx.headlessStartup.model',
+    '    permission: !!js ctx.headlessStartup.permission',
+    '    timeoutMs: !!js ctx.headlessStartup.timeoutMs',
     '- id: headless-startup',
     `  name: ${pathToFileURL(join(dir, 'startup.mjs')).href}`,
     '',
@@ -83,18 +91,69 @@ export const apply = ctx => globalThis.__headlessStartupApply(ctx)
 describe('headless command-line provider', () => {
   it('joins the task positional into the runner config', async () => {
     const { task, observed } = await bootStartup(['run', 'the', 'tests'])
-    expect(task).toEqual({ task: 'run the tests' })
-    expect(observed.runnerConfig).toEqual({ task: 'run the tests' })
+    expect(task).toEqual({ operation: 'run', task: 'run the tests' })
+    expect(observed.runnerConfig).toEqual({ operation: 'run', task: 'run the tests' })
     expect(observed.exits).toEqual([])
   })
 
   it('accepts a pipe marker and an exact session id', async () => {
     const { task } = await bootStartup(['--session-id', 'session-a', '--json', '-'])
-    expect(task).toEqual({ task: '-', json: true, sessionId: 'session-a' })
+    expect(task).toEqual({ operation: 'run', task: '-', json: true, sessionId: 'session-a' })
   })
 
+  it('threads the per-run controls into the runner config without judging the model', async () => {
+    const { task, observed } = await bootStartup([
+      '--model', 'nonsense///', '--permission', 'read-only', '--timeout', '90s', 'do', 'it',
+    ])
+    expect(task).toEqual({ operation: 'run', task: 'do it', model: 'nonsense///', permission: 'read-only', timeoutMs: 90_000 })
+    expect(observed.runnerConfig).toMatchObject({ model: 'nonsense///', permission: 'read-only', timeoutMs: 90_000 })
+    expect(observed.exits).toEqual([])
+  })
+
+  it.each([
+    { text: '500ms', timeoutMs: 500 },
+    { text: '5', timeoutMs: 5_000 },
+    { text: '2m', timeoutMs: 120_000 },
+    { text: '1h', timeoutMs: 3_600_000 },
+    { text: '2147483647ms', timeoutMs: 2_147_483_647 },
+  ])('reads --timeout $text as $timeoutMs ms', async ({ text, timeoutMs }) => {
+    expect((await bootStartup(['--timeout', text, 'task'])).task).toEqual({ operation: 'run', task: 'task', timeoutMs })
+  })
+
+  it.each(['0', '-1', '1.5', 'abc', '5x', '2147483648ms', '600h'])('rejects the duration %s before publishing', async (text) => {
+    const { task, observed } = await bootStartup(['--timeout', text, 'task'])
+    expect(observed.out).toContain('error: --timeout takes a positive whole number of ms, s, m or h')
+    expect(task).toBeUndefined()
+    expect(observed.runnerConfig).toBeUndefined()
+    expect(observed.exits).toEqual([1])
+  })
+
+  it('rejects a permission outside the three shipped modes before publishing', async () => {
+    const { task, observed } = await bootStartup(['--permission', 'operator', 'task'])
+    expect(observed.out).toContain("error: option '--permission <mode>' argument 'operator' is invalid")
+    expect(task).toBeUndefined()
+    expect(observed.exits).toEqual([1])
+  })
+
+  it.each(['sessions', 'models'])('publishes the %s list operation without a task', async (operation) => {
+    const { task, observed } = await bootStartup([operation])
+    expect(task).toEqual({ operation })
+    expect(observed.runnerConfig).toEqual({ operation })
+    expect(observed.exits).toEqual([])
+  })
+
+  it.each([['--json', 'sessions'], ['models', '--model', 'p/m'], ['--permission', 'read-only', 'models']])(
+    'rejects run options handed to a list operation ($args)', async (...args) => {
+      const { task, observed } = await bootStartup(args)
+      expect(observed.out).toContain('takes no options')
+      expect(task).toBeUndefined()
+      expect(observed.runnerConfig).toBeUndefined()
+      expect(observed.exits).toEqual([1])
+    },
+  )
+
   it('defaults to stdin when no positional task was supplied', async () => {
-    expect((await bootStartup([])).task).toEqual({ task: '-' })
+    expect((await bootStartup([])).task).toEqual({ operation: 'run', task: '-' })
     expect((await bootStartup(['--session-id', ' '])).observed.exits).toEqual([1])
   })
 
@@ -109,6 +168,9 @@ describe('headless command-line provider', () => {
   it('prints its own help and leaves the runner pending', async () => {
     const { task, observed } = await bootStartup(['--help'])
     expect(observed.out).toContain('dsh --profile headless')
+    for (const text of ['--model <id>', '--permission <mode>', '--timeout <duration>', 'sessions', 'models']) {
+      expect(observed.out).toContain(text)
+    }
     expect(task).toBeUndefined()
     expect(observed.runnerConfig).toBeUndefined()
     expect(observed.exits).toEqual([0])

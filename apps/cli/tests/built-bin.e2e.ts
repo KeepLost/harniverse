@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { startMockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
 import { execa } from 'execa'
@@ -378,12 +378,34 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
       expect(headlessHelp.code).toBe(0)
       expect(headlessHelp.stderr).toBe('')
       expect(headlessHelp.stdout).toContain('Usage: dsh --profile headless')
+      for (const text of ['--model <id>', '--permission <mode>', '--timeout <duration>', 'sessions', 'models']) {
+        expect(headlessHelp.stdout).toContain(text)
+      }
 
       const missingTask = await runBuiltBin(['--profile', 'headless'], {
         DSH_HOME: home,
       })
       expect(missingTask.code).toBe(1)
       expect(missingTask.stderr).toContain('a task is required')
+
+      // The per-run controls are usage errors before any row waits on the task.
+      for (const [args, diagnostic] of [
+        [['--timeout', '0'], '--timeout takes a positive whole number of ms, s, m or h'],
+        [['--permission', 'operator'], "option '--permission <mode>' argument 'operator' is invalid"],
+        [['--json', 'sessions'], 'sessions takes no options'],
+      ] as const) {
+        const rejected = await runBuiltBin(['--profile', 'headless', ...args], { DSH_HOME: home })
+        expect(rejected.code, `${args.join(' ')}: ${rejected.stderr}`).toBe(1)
+        expect(rejected.stderr).toContain(diagnostic)
+      }
+
+      // A list operation prints one JSON document on a home that holds no session and no model route.
+      for (const operation of ['sessions', 'models']) {
+        const listed = await runBuiltBin(['--profile', 'headless', operation], { DSH_HOME: home })
+        expect(listed.code, `${operation}: ${listed.stderr}`).toBe(0)
+        expect(listed.stderr).toBe('')
+        expect(listed.stdout).toBe('[]\n')
+      }
     } finally {
       rmSync(home, { recursive: true, force: true })
     }
@@ -435,6 +457,17 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
         const body = JSON.stringify(request.body)
         return body.includes('第一轮') && body.includes('second task')
       })).toBe(true)
+      // One pretty-printed document lists the continued session for the next --session-id.
+      const listed = await runBuiltBin(['--profile', 'headless', 'sessions'], env)
+      expect(listed.code, listed.stderr).toBe(0)
+      expect(JSON.parse(listed.stdout) as unknown).toEqual([{
+        id,
+        createdAt: expect.any(Number) as number,
+        cwd: resolve(repoRoot),
+        title: expect.any(String) as string,
+      }])
+      expect(listed.stdout.startsWith('[\n  {\n    "id": "')).toBe(true)
+      expect(listed.stdout.endsWith('\n  }\n]\n')).toBe(true)
       const count = server.requests.length
       for (const target of [id, 'session-missing']) {
         const denied = await runBuiltBin([...args, '--session-id', target, 'wrong directory'], env, tmpdir())

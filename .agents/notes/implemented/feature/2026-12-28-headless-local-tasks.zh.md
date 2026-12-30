@@ -12,7 +12,7 @@ Status: implemented
 
 保留[直接使用核心服务的驱动器](../architecture/2026-08-09-headless-direct-core-entry-point.md)与[独占租约](../architecture/2026-09-27-profile-home-ownership.md)。启动器在读取随附 profile 的环境前，根据当前系统身份检查私有所有权。显式指定的 home 必须存在。宿主准入和受管执行域仍然生效。本地任务接口限于 Operator 操作，不签发凭据或接入网络请求。官方组合禁用普通跨会话投递，通过共享沙箱策略限制文件操作，并在本次运行期间暂停审批。限制涵盖子代理，保留已保存的策略。
 
-[运行器](../../../../packages/bundle/headless/README.md)接受 UTF-8 标准输入，为相同的已提交事件分别提供进度和 NDJSON 视图。`--session-id` 使用核心恢复能力，在发布前设置期间和激活后分别检查兼容性，并追加新的用户消息。执行区间从启动完成后开始。等待完全停稳并完成 flush 后，只有最后一轮自身正常结束才给出成功退出状态。
+[运行器](../../../../packages/bundle/headless/README.md)接受 UTF-8 标准输入，为相同的已提交事件分别提供进度和 NDJSON 视图。`--session-id` 使用核心恢复能力，在发布前设置期间和激活后分别检查兼容性，并追加新的用户消息。执行区间从启动完成后开始。等待完全停稳并完成 flush 后，只有最后一轮自身正常结束才给出成功退出状态。[会话与模型列表及单次运行控制](2026-12-30-headless-list-and-run-controls.md)在不持久化任何内容的前提下扩展了这一契约。
 
 ## 曾考虑的替代方案
 

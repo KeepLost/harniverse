@@ -4,6 +4,9 @@ const MAX_BYTES = 1024 * 1024
 /** Usage failures can be reported verbatim, unlike arbitrary stream or provider errors. */
 export class TaskError extends Error {}
 
+/** The one way to say a run has no task; the command line and the runner config share it. */
+export const MISSING_TASK = 'a task is required, for example: dsh --profile headless "run the tests"'
+
 /**
  * Read through EOF only for a standalone stdin marker.
  * @param task - parsed task or marker.
@@ -12,9 +15,8 @@ export class TaskError extends Error {}
  * @returns the original nonblank text, including trailing newlines.
  */
 export async function readTask(task: string, input: AsyncIterable<Uint8Array>, tty: boolean): Promise<string> {
-  const missing = 'a task is required, for example: dsh --profile headless "run the tests"'
   if (task !== '-') return task
-  if (tty) throw new TaskError(missing)
+  if (tty) throw new TaskError(MISSING_TASK)
   const chunks: Uint8Array[] = []
   let size = 0
   for await (const chunk of input) {
@@ -23,6 +25,6 @@ export async function readTask(task: string, input: AsyncIterable<Uint8Array>, t
     chunks.push(chunk)
   }
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks, size))
-  if (text.trim() === '') throw new TaskError(missing)
+  if (text.trim() === '') throw new TaskError(MISSING_TASK)
   return text
 }

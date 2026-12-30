@@ -1,7 +1,8 @@
 # The dsh-headless bundle patch: one-shot task mode directly over dsh-base.
 # It mounts no Host, HTTP server, Web runtime, or browser plugin. An ordinary
-# provider plugin parses the task source, session and output flags. The direct
-# driver creates or resumes an Agent through the core registry.
+# provider plugin parses the task source, the per-run controls and the list
+# subcommands. The direct driver creates or resumes an Agent through the core
+# registry, or answers a list operation without starting a run.
 
 - id: system-prompt
   config:
@@ -37,7 +38,11 @@
       name: '@deepseek-ai/dsh-headless'
       inject: [headlessStartup, sandboxPolicy, approval, modelPolicy, sessionPersistence, permissionPresets]
       config:
+        operation: !!js ctx.headlessStartup.operation
         task: !!js ctx.headlessStartup.task
         sessionId: !!js ctx.headlessStartup.sessionId
+        model: !!js ctx.headlessStartup.model
+        permission: !!js ctx.headlessStartup.permission
+        timeoutMs: !!js ctx.headlessStartup.timeoutMs
         json: !!js ctx.headlessStartup.json
         progress: !!js ctx.headlessStartup.progress

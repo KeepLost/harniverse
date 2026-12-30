@@ -27,7 +27,7 @@ The shipped apps own these command lines:
 | Profile | Arguments |
 |---|---|
 | `web` | `--host`, `--port`, repeatable `--trusted-host`, `--dangerously-skip-authentication` |
-| `headless` | task words or stdin (`-`), `--json`, `--progress`, `--session-id <id>` |
+| `headless` | task words or stdin (`-`), `--json`, `--progress`, `--session-id <id>`, `--model <id>`, `--permission <mode>`, `--timeout <duration>`; `sessions`, `models` |
 | `chat` | `run` (the default), `init`, `status [--origin <url>]`, `bindings`, `rotate-key` |
 | `network` | `status` (the default), `create [--control-origin <url>] [--host <account>=<key>]...`, `topology`, `hand-over <networkId> <rootId> <rootKey> [--ttl-ms <n>]`, `resolve`, `follow`, `endpoint register <endpointId> [--instance <nodeId>]`, `endpoint release <endpointId> --reason <text>` |
 
@@ -35,7 +35,7 @@ The shipped apps own these command lines:
 
 `dsh network` maintains this home's instance network: every operation prints exactly one JSON document on stdout and exits `0`, exits `2` with the authority's `{ "reason", "detail" }` on stderr when it refused, and exits `1` with one `dsh network: <message>` line otherwise ([dsh-network-app](../../../packages/bundle/network-app/README.md)).
 
-The [one-shot runner](../../../packages/bundle/headless/README.md) uses an exclusive, private home. The default `~/.dsh` can be created on first use; an explicit `DSH_HOME` must exist. The launcher checks current ownership and control before loading the headless environment. The runner starts a fresh session or resumes a compatible `--session-id` in the original directory. It prints the final answer after flush (exit 0 for `completed`, otherwise 1). With `--json`, require both exit 0 and a completed `final`. `--progress` writes phases to stderr. The shipped profile opens no port.
+The [one-shot runner](../../../packages/bundle/headless/README.md) uses an exclusive, private home. The default `~/.dsh` can be created on first use; an explicit `DSH_HOME` must exist. The launcher checks current ownership and control before loading the headless environment. The runner starts a fresh session or resumes a compatible `--session-id` in the original directory. It prints the final answer after flush (exit 0 for `completed`, otherwise 1). With `--json`, require both exit 0 and a completed `final`. `--progress` writes phases to stderr. `--model` selects one admitted model, `--permission` only narrows the session's file policy, and `--timeout` cancels a run that exceeds its duration; none of them is saved. `dsh --profile headless sessions` and `dsh --profile headless models` take no options, print one JSON document under the same exclusive lease, and exit 0. The shipped profile opens no port.
 
 Inspect the composed tree without booting it:
 

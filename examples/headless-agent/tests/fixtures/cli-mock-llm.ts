@@ -4,6 +4,7 @@ import {
   LlmAdapter,
   ReasoningEffortId,
   type GenerateOptions,
+  type LlmModelInfo,
   type LlmResolvedModelInfo,
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
@@ -13,6 +14,10 @@ const OFF = ReasoningEffortId('off')
 
 /** Keyless headless-agent adapter: one real bash call followed by a final answer. */
 class CliMockAdapter extends LlmAdapter {
+  override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
+    return [{ provider, id: 'cli-mock', name: 'CLI mock' }]
+  }
+
   override async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
     return {
       provider,
