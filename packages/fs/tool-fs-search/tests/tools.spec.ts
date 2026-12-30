@@ -1027,7 +1027,7 @@ describe('the ignore-respecting candidate pass', () => {
     // The pattern's --glob is a whitelist that overrides ignore rules, so the
     // pattern search lists the ignored file too; the listing does not.
     const { ctx, subprocess } = await setup()
-    subprocess.handler = (_spec, index) => runResult(index === 0 ? 'src/a.ts\nignored.ts\nbuild/x.ts\n' : 'src/a.ts\n')
+    subprocess.handler = (_spec, index) => runResult(index === 0 ? ['src/a.ts', 'ignored.ts', 'build/x.ts'].map(w).join('\n') + '\n' : `${w('src/a.ts')}\n`)
     const result = await call(ctx, 'glob', { pattern: '*.ts' }, { agent: agent('/w') })
     expect(result.value).toEqual({ root: '.', paths: [join('src', 'a.ts')] })
     expect(spawnedArgv(subprocess, 0)).toEqual(['--files', '--hidden', '--no-require-git', '--glob=*.ts', ...VCS_EXCLUDES])
@@ -1036,7 +1036,7 @@ describe('the ignore-respecting candidate pass', () => {
 
   it('glob with respectIgnore false runs one pass and keeps ignored files', async () => {
     const { ctx, subprocess } = await setup()
-    subprocess.handler = () => runResult('src/a.ts\nignored.ts\n')
+    subprocess.handler = () => runResult(`${w('src/a.ts')}\nignored.ts\n`)
     const result = await call(ctx, 'glob', { pattern: '*.ts', respectIgnore: false }, { agent: agent('/w') })
     expect(result.value).toEqual({ root: '.', paths: [join('src', 'a.ts'), 'ignored.ts'] })
     expect(subprocess.spawns).toHaveLength(1)
@@ -1045,8 +1045,8 @@ describe('the ignore-respecting candidate pass', () => {
   it('grep keeps a match only when the include filter\'s candidate listing found its file', async () => {
     const { ctx, subprocess } = await setup()
     subprocess.handler = (_spec, index) => runResult(index === 0
-      ? `${matchLine('src/a.ts', 1, 'hit')}\n${matchLine('ignored.ts', 2, 'hit')}\n${matchLine('build/x.ts', 3, 'hit')}\n`
-      : 'src/a.ts\nnotes.md\n')
+      ? `${matchLine(w('src/a.ts'), 1, 'hit')}\n${matchLine('ignored.ts', 2, 'hit')}\n${matchLine(w('build/x.ts'), 3, 'hit')}\n`
+      : `${w('src/a.ts')}\nnotes.md\n`)
     const result = await call(ctx, 'grep', { pattern: 'hit', include: '*.ts' })
     expect(result.value).toEqual({ matches: [{ path: join('src', 'a.ts'), lineNumber: 1, line: 'hit' }] })
     expect(spawnedArgv(subprocess, 1)).toEqual(['--files', '--hidden', '--no-require-git', ...VCS_EXCLUDES])
@@ -1153,8 +1153,9 @@ describe('glob results', () => {
     subprocess.handler = () => runResult('/sessions/s1/src/a.ts\n/elsewhere/b.ts\nrel/c.ts\n')
     const result = await call(ctx, 'glob', { pattern: '*' }, { agent: agent('/sessions/s1') })
     if (result.isError) throw new Error('expected glob success')
-    expect(result.value).toEqual({ root: '.', paths: [join('src', 'a.ts'), '/elsewhere/b.ts', join('rel', 'c.ts')] })
-    expect(text(result)).toBe(`${join('src', 'a.ts')}\n/elsewhere/b.ts\n${join('rel', 'c.ts')}`)
+    // A relative line is listed as printed; only an absolute path under the workdir is relativized.
+    expect(result.value).toEqual({ root: '.', paths: [join('src', 'a.ts'), '/elsewhere/b.ts', 'rel/c.ts'] })
+    expect(text(result)).toBe(`${join('src', 'a.ts')}\n/elsewhere/b.ts\nrel/c.ts`)
   })
 
   it('validates arguments (blank pattern, blank path)', async () => {
