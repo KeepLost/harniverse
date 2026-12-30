@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-08-ptc-line-absorption.md
-2026-11-08-ptc-line-absorption.md: 41fe0305e6507b3103688e6ca8ddda9c39b56d26
-2026-11-08-ptc-line-absorption.zh.md: 0e14de6e018403d1a48d3231ee3bd37083ed593d
+2026-11-08-ptc-line-absorption.md: 820578e43d55adbf30d63d20740e961315ec85d8
+2026-11-08-ptc-line-absorption.zh.md: e72a2de30c295ea7bdf5e0be3cc0e3bc770a7a43

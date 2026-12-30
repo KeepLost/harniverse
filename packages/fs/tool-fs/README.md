@@ -57,7 +57,7 @@ The tool passes `exec` (the tool-execution context) as the opaque `actor` on eve
 
 When `ctx.fs.sandboxMode` reports confinement, write/edit advertise `sandbox_permissions` and `justification` and resolve approved retries through `ctx.approval`. The policy owner contributes capability-neutral standing policy; the tool results retain operation-specific denial and retry guidance.
 
-Ordinary writes and edits omit both escalation fields. A declaration equal to the call's effective mode is redundant: the tool discards it and its reason (including an empty reason), runs under the standing policy, and does not ask for approval. A truly wider request still requires a non-empty reason and approval; a weaker request is a no-op that runs at the effective mode, because the sandbox never narrows a call. Unconfined compositions reject escalation fields.
+Ordinary writes and edits omit both escalation fields. A declaration equal to the call's effective mode is redundant: the tool discards it and its reason (including an empty reason), runs under the standing policy, and does not ask for approval. A truly wider request still requires a non-empty reason and approval; a weaker request is a no-op that runs at the effective mode, because the sandbox never narrows a call. A write or edit dispatched from inside an escalated `run_code` program carries its `parent` token and inherits that program's approved mode before the session override. Unconfined compositions reject escalation fields.
 
 ## `fs/observed` is fire-and-forget
 

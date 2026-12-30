@@ -21,7 +21,7 @@
 | `timeoutMs` | number | 前台超时时间（毫秒）。省略 `timeoutMs` 时命令在执行器默认上限处被终止；传入显式 `timeoutMs`（上限按执行器最大值钳位）且启用 `promoteOnTimeout`（默认 `true`）并挂载 `ctx.jobs` 时，超时不会终止命令，而是转为后台 `pwsh` 任务并返回 job id，否则终止命令。 |
 | `workdir` | string | 本次调用的工作目录。默认取调用 agent（智能体）的会话 cwd（`session.header.cwd`），使每个会话在自己的工作区运行；相对 `workdir` 基于同一身份解析。 |
 | `run_in_background` | boolean | 立即返回 job id；不适用超时。 |
-| `sandbox_permissions` | string enum | 仅当已挂载沙箱执行器时公开（`ctx.shell.sandboxMode` 已定义）。普通调用省略；被拒后以足够且严格更宽的最窄模式重试同一命令。同模式或更窄模式的声明被丢弃，按常驻策略执行且不审批，因为沙箱从不收窄调用。 |
+| `sandbox_permissions` | string enum | 仅当已挂载沙箱执行器时公开（`ctx.shell.sandboxMode` 已定义）。普通调用省略；被拒后以足够且严格更宽的最窄模式重试同一命令。同模式或更窄模式的声明被丢弃，按常驻策略执行且不审批，因为沙箱从不收窄调用。从已提权的 `run_code` 程序内分发的调用携带其 `parent` token，并继承该程序已批准的模式。 |
 | `justification` | string | 普通调用省略；真正升权必须用一句非空理由解释为何本命令需要更宽权限。同模式声明会丢弃此字段，即使它为空。 |
 
 `command`、`workdir` 与 `timeoutMs` 在执行前经 `ctx.shell.resolve()` 按执行器配置默认值解析。workdir 默认值在工具层于 `resolve()` 之前从调用 agent 的 `session.header.cwd` 取得——每次会话的 cwd 必须来自 `exec.agent`，因为 N 个会话共享一个执行器；仅当没有会话 cwd 时执行器才回退到自己的配置 / `process.cwd()`。

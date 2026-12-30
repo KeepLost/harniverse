@@ -19,6 +19,9 @@ import type { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 // Type-only: makes `ctx.get('approval')` resolve to the ApprovalService
 // augmentation. The seam stays optional at runtime — see `serviceAsk`.
 import type {} from '@deepseek-ai/dsh-user-approval'
+// Type-only: makes `ctx.get('sandboxPolicy')` resolve to the policy owner a
+// confining PTC runtime requires.
+import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type { ToolCallView, ToolResultView } from './presentation.ts'
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from './json-schema.ts'
 import type { JsonSchemaNode } from './json-schema.ts'
@@ -26,7 +29,7 @@ import { assertTypescriptRuntime, createRunCodeTool, retainedEnvironmentReminder
 import { PtcImage } from '@deepseek-ai/dsh-ptc-runtime'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import { resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm/content'
-import { renderToolsSdk } from './ts-types.ts'
+import { projectBindingSchema, renderToolsSdk } from './ts-types.ts'
 import type { ToolSdkSchema } from './ts-types.ts'
 
 /**
@@ -967,7 +970,7 @@ export class ToolRuntime extends Service {
         const mode = this.modeFor(context.scope)
         if (mode === 'native') return ''
         const runtime = this.requirePtcRuntime(mode)
-        return renderToolsSdk(this.sdkSchemas(context.scope), runtime.programFormat)
+        return renderToolsSdk(this.sdkSchemas(context.scope, runtime.sandboxMode !== undefined), runtime.programFormat)
       },
     }
   }
@@ -1007,6 +1010,12 @@ export class ToolRuntime extends Service {
       // without demanding one, so a native-default process can still project
       // the transport for an agent that chose code.
       peekRuntime: () => this.ctx.get('ptcRuntime'),
+      requireSandboxPolicy: () => {
+        const policy = this.ctx.get('sandboxPolicy')
+        if (policy === undefined) throw new ToolContextUnavailableError('dsh-tools: confined PTC runtime requires sandboxPolicy')
+        return policy
+      },
+      peekApproval: () => this.ctx.get('approval'),
       maxParallel: this.maxParallelSubCalls,
       shapeDispatchLog: dispatch => this.shapeDispatchLog(dispatch),
       programImage: (ref) => {
@@ -1385,8 +1394,13 @@ export class ToolRuntime extends Service {
     return this.view(scope).knownNames.has(name)
   }
 
-  /** Project visible callable tools onto the generated PTC SDK contract. */
-  private sdkSchemas(scope?: ScopeKey): ToolSdkSchema[] {
+  /**
+   * Project visible callable tools onto the generated PTC SDK contract.
+   * @param scope - The viewing scope (the agent); omitted = the global view.
+   * @param confine - Whether the PTC runtime confines execution, in which case the per-call escalation pair is omitted.
+   * @returns One projected schema per visible tool other than `run_code`.
+   */
+  private sdkSchemas(scope?: ScopeKey, confine = false): ToolSdkSchema[] {
     return [...this.view(scope).visible.values()]
       .filter(definition => definition.name !== RUN_CODE_NAME)
       .map((definition): ToolSdkSchema => {
@@ -1396,7 +1410,7 @@ export class ToolRuntime extends Service {
           throw new Error(`tool "${definition.name}" output schema must be lossless JSON before SDK projection`)
         }
         return {
-          ...this.schemaOf(definition, true),
+          ...projectBindingSchema(this.schemaOf(definition, true), confine),
           output,
         }
       })

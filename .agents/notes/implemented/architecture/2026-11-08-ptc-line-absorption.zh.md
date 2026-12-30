@@ -24,7 +24,7 @@ Wave-6 的两项 PTC 升级——带可选保留的 Script 求值、保留态运
 
 **只把两篇 Note 补到 fresh-process 提供方上。** 两个行为在那里都没有基座：没有可保留 Script 上下文的持久进程，也没有承载协作停止的控制通道。
 
-**移植上游 `tool-executor-ptc` 包。** 它建立在上游 `dsh-tools` 的 pipeline API 上，harniverse 未吸纳该 API。`run_code` 传输仍由注册表持有并适配新 seam；上游的按调用 `timeoutMs`/沙箱升级工具参数不移植（harniverse 部署在运行时插件上配置预算；记入 node 提供方 README 的 Known Limitations）。
+**移植上游 `tool-executor-ptc` 包。** 它建立在上游 `dsh-tools` 的 pipeline API 上，harniverse 未吸纳该 API。`run_code` 传输仍由注册表持有并适配新 seam；其逐程序 `timeoutMs` 与沙箱提权控制项是 Harniverse 自有的补充，见[`run_code` 逐程序调用控制](../feature/2026-12-30-run-code-call-controls.md)，不属于上游执行器。
 
 **移植上游实验性 Python 提供方。** harniverse 保留自己的 fresh-process Python 后端在产品组；适配到 seam 保留其 fd-3 协议与测试。
 

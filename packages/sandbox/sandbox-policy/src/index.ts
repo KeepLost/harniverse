@@ -113,8 +113,10 @@ export interface Config {
 export interface SandboxPolicyRequest {
   /** Calling session; its immutable cwd becomes the workspace boundary. */
   session?: Session
-  /** Explicit approved mode override, which outranks session policy. */
+  /** Explicit approved mode override, which outranks the enclosing execution and session policy. */
   mode?: SandboxMode
+  /** Token of the enclosing execution whose registered escalation mode applies to this nested call. */
+  parent?: symbol
 }
 
 /** The earliest mode in {@link SANDBOX_MODES} order among the arguments. */
@@ -127,7 +129,8 @@ function narrowestMode(first: SandboxMode, ...others: readonly SandboxMode[]): S
 
 /**
  * The sandbox-policy service (`ctx.sandboxPolicy`). Owns the deployment
- * default mode, fallback workspace root, and current request-time policy
+ * default mode, fallback workspace root, transient execution-scoped escalation
+ * grants ({@link registerExecutionMode}), and current request-time policy
  * section. Tool layers call {@link resolve} for each execution so a session's
  * mode log and immutable cwd travel together to every enforcing capability.
  */
@@ -150,6 +153,8 @@ export class SandboxPolicyService extends Service {
   /** Independently owned grants for each live Session; never restored from its log. */
   private readonly writableRootRegistrations = new WeakMap<Session, Map<symbol, string>>()
   private readonly limits = new Map<symbol, SandboxMode>()
+  /** Escalation modes approved for one enclosing execution each; a token's entry lives only until that execution releases it. */
+  private readonly executionModeOverrides = new Map<symbol, SandboxMode>()
   constructor(ctx: Context, config: Config) {
     super(ctx, 'sandboxPolicy')
     // schemastery (static Config) already filled `mode`; the cast records that
@@ -205,9 +210,25 @@ export class SandboxPolicyService extends Service {
   }
 
   /**
+   * Scope an approved sandbox escalation to one enclosing execution, so the
+   * nested calls it makes resolve the approved mode without asking again.
+   * The grant is never persisted, never changes the session's standing mode,
+   * and never reaches another session, a later execution, or a subagent.
+   * Instance limits ({@link limitMode}) still cap every resolution under it.
+   * @param token - the enclosing execution's identity, passed by its nested calls as `parent`.
+   * @param mode - the approved sandbox mode for the duration of that execution.
+   * @returns the disposer that removes the grant; call it when the execution settles.
+   */
+  registerExecutionMode(token: symbol, mode: SandboxMode): () => void {
+    this.executionModeOverrides.set(token, mode)
+    return () => { this.executionModeOverrides.delete(token) }
+  }
+
+  /**
    * Resolve the complete policy for one capability call. An approved explicit
-   * mode outranks the session's last `sandbox/mode` event, which outranks the
-   * deployment default. The session's effective working directory — its last
+   * mode outranks the enclosing execution's registered escalation ({@link registerExecutionMode}),
+   * which outranks the session's last `sandbox/mode` event, which outranks the
+   * deployment default; an active instance limit caps the result. The session's effective working directory — its last
    * logged `working-directory/change`, else its header cwd — is its
    * workspace-write boundary, so a directory change moves the root with it
    * while already-running operations and processes keep the policy they
@@ -216,7 +237,7 @@ export class SandboxPolicyService extends Service {
    * root exists and a call without a session cwd fails instead. Configured
    * extra roots and this Session's active registrations are snapshotted
    * together.
-   * @param request - optional session and approved mode override.
+   * @param request - optional session, approved mode override, and enclosing execution token.
    * @returns the fully resolved per-call mode and absolute workspace root.
    */
   resolve(request: SandboxPolicyRequest = {}): SandboxExecutionPolicy {
@@ -231,7 +252,8 @@ export class SandboxPolicyService extends Service {
       ? this.additionalWritableRoots
       : resolveAdditionalWritableRoots([...(this.additionalWritableRoots ?? []), ...registrations.values()])
     const standing = (session === undefined ? undefined : this.overrideOf(session)) ?? this.defaultMode
-    const mode = request.mode ?? standing
+    const enclosing = request.parent === undefined ? undefined : this.executionModeOverrides.get(request.parent)
+    const mode = request.mode ?? enclosing ?? standing
     const limit = this.limitFor()
     const directory = session === undefined
       ? undefined

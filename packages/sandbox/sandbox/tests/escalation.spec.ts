@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from 'vitest'
 import {
+  ESCALATION_SCHEMA_FIELDS,
   ESCALATION_TARGETS,
   WIDER_MODES,
   approveEscalation,
@@ -17,6 +18,21 @@ import {
   validateEscalationArgs,
 } from '@deepseek-ai/dsh-sandbox'
 import type { EscalationApprover, EscalationOutcome } from '@deepseek-ai/dsh-sandbox'
+
+describe('ESCALATION_SCHEMA_FIELDS', () => {
+  it('pins the program pair: the closed target enum and the one-execution texts, frozen', () => {
+    expect(ESCALATION_SCHEMA_FIELDS.program.sandbox_permissions).toEqual({
+      type: 'string',
+      enum: ['workspace-write', 'danger-full-access'],
+      description: 'Wider sandbox mode for this complete program execution; requires justification and approval.',
+    })
+    expect(ESCALATION_SCHEMA_FIELDS.program.justification).toEqual({
+      type: 'string',
+      description: 'Reason this complete program needs wider access, shown to the user for approval. Use the language of the user’s current request.',
+    })
+    expect(Object.isFrozen(ESCALATION_SCHEMA_FIELDS.program.sandbox_permissions.enum)).toBe(true)
+  })
+})
 
 describe('the strictly-wider ladder', () => {
   it('read-only escalates to either wider mode; workspace-write only to full access', () => {
@@ -91,11 +107,13 @@ describe('approveEscalation', () => {
     ...over,
   })
 
-  it('grants: returns the requested mode, asking through the approver with the audit reason', async () => {
-    const seen: { reason?: string }[] = []
-    const granted = await approveEscalation(req(), ingredients({ approver: approver('allowed-once', r => seen.push(r as { reason?: string })) }))
+  it('grants: returns the requested mode, asking through the approver with the audit reason and the caller signal', async () => {
+    const seen: { reason?: string; signal?: AbortSignal }[] = []
+    const signal = new AbortController().signal
+    const granted = await approveEscalation(req(), ingredients({ signal, approver: approver('allowed-once', r => seen.push(r as { reason?: string; signal?: AbortSignal })) }))
     expect(granted).toBe('workspace-write')
     expect(seen[0]?.reason).toBe('escalate sandbox to workspace-write: the user asked to write in the workspace')
+    expect(seen[0]?.signal).toBe(signal)
   })
 
   it.each([

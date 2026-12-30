@@ -76,12 +76,13 @@ export class FsSandboxController {
   /**
    * The policy to stamp onto this mutation: an approved escalation grant (a
    * strictly wider retry resolved through `ctx.approval` before anything
-   * executes), else the session's standing mode. The calling session's cwd is
+   * executes), else the session's standing mode — or, for a nested call, the
+   * enclosing execution's approved grant. The calling session's cwd is
    * always carried as the workspace root. Rejects the escalation fields when
    * the schema does not advertise them, then validates their pairing.
    * @param toolName - the mutating tool's name, for the approval audit trail.
    * @param args - the call's escalation arguments.
-   * @param exec - the tool-execution context (agent, callId, signal).
+   * @param exec - the tool-execution context (agent, callId, signal, enclosing execution).
    * @returns the policy to pass to the mutation, or undefined for an
    *   unsandboxed backend.
    */
@@ -90,7 +91,10 @@ export class FsSandboxController {
     if (this.escalationModes.length === 0 && (args.sandbox_permissions !== undefined || (args.justification ?? '').trim() !== '')) {
       throw new ToolArgsError(['sandbox_permissions and justification are not available in this composition (no sandboxing filesystem to escalate)'])
     }
-    const standingPolicy = this.policy?.resolve({ ...exec.agent ? { session: exec.agent.session } : {} })
+    const standingPolicy = this.policy?.resolve({
+      ...exec.agent ? { session: exec.agent.session } : {},
+      ...exec.parent ? { parent: exec.parent } : {},
+    })
     const call = normalizeRedundantEscalation(args, standingPolicy?.mode)
     validateEscalationArgs(call.sandbox_permissions, call.justification)
     if (call.sandbox_permissions === undefined || call.justification === undefined) {

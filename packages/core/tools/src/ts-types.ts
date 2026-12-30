@@ -8,7 +8,8 @@
 
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
 import type { PtcProgramFormat } from '@deepseek-ai/dsh-ptc-runtime'
-import { assertSupportedJsonSchema } from './json-schema.ts'
+import { ESCALATION_TARGETS } from '@deepseek-ai/dsh-sandbox'
+import { assertSupportedJsonSchema, isPlainJsonRecord } from './json-schema.ts'
 import type { JsonSchemaNode, JsonSchemaScalar } from './json-schema.ts'
 /** Internal PTC projection: the model-facing schema plus the canonical output schema. */
 export interface ToolSdkSchema extends ToolSchema {
@@ -309,4 +310,54 @@ export function renderToolsSdk(schemas: ToolSdkSchema[], programFormat: PtcProgr
   ].join('\n\n')
   const jsonValue = 'type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }'
   return `${renderSdkInstructions(programFormat)}\n\n\`\`\`ts\n${jsonValue}\n\n${declaration}\n\`\`\``
+}
+
+/**
+ * Whether one property is the per-call escalation `sandbox_permissions`: a
+ * string whose enum is a non-empty subset of the closed escalation-target
+ * vocabulary. Each confining tool family writes its own field texts, so the
+ * pair is recognized by this constraint rather than by its descriptions.
+ * @param field - a projected parameter property.
+ * @returns whether the property is an escalation request.
+ */
+function isEscalationPermissions(field: unknown): boolean {
+  if (!isPlainJsonRecord(field) || field.type !== 'string' || !Array.isArray(field.enum)) return false
+  return field.enum.length > 0 && field.enum.every(target => (ESCALATION_TARGETS as readonly unknown[]).includes(target))
+}
+
+/**
+ * Strip the per-call sandbox escalation pair (`sandbox_permissions` plus its
+ * `justification`) from an inner tool's object parameter schema, leaving every
+ * other property untouched. Under a confining `run_code` runtime a nested
+ * call inherits the program's approved mode instead of asking again, so the
+ * SDK does not offer the pair. A schema without both fields — a lone reason,
+ * a permissions field outside the target vocabulary, or a non-object root —
+ * is returned as it is.
+ * @param parameters - Projected tool parameter schema.
+ * @returns The schema without the pair, or the input when nothing matches.
+ */
+export function omitSandboxParameters(parameters: Record<string, unknown>): Record<string, unknown> {
+  const { type, properties } = parameters
+  if (type !== 'object' || !isPlainJsonRecord(properties)) return parameters
+  if (!isEscalationPermissions(properties.sandbox_permissions)) return parameters
+  if (!isPlainJsonRecord(properties.justification) || properties.justification.type !== 'string') return parameters
+  const rest = Object.fromEntries(Object.entries(properties).filter(([name]) => name !== 'sandbox_permissions' && name !== 'justification'))
+  const next: Record<string, unknown> = { ...parameters, properties: rest }
+  if (Array.isArray(parameters.required)) {
+    const required = (parameters.required as unknown[]).filter(name => name !== 'sandbox_permissions' && name !== 'justification')
+    if (required.length > 0) next.required = required
+    else delete next.required
+  }
+  return next
+}
+
+/**
+ * Project one already-projected tool schema for the PTC SDK and bindings,
+ * omitting the per-call escalation pair when the runtime confines.
+ * @param schema - The tool's model-facing projection.
+ * @param confine - Whether the active PTC runtime confines execution.
+ * @returns The schema without the pair when confined, else the input.
+ */
+export function projectBindingSchema(schema: ToolSchema, confine: boolean): ToolSchema {
+  return confine ? { ...schema, parameters: omitSandboxParameters(schema.parameters) } : schema
 }

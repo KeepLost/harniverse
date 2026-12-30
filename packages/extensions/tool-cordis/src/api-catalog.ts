@@ -3096,7 +3096,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
     key: 'sandboxPolicy',
     summary: 'The sandbox-policy service (`ctx.sandboxPolicy`).',
-    description: 'The sandbox-policy service (`ctx.sandboxPolicy`). Owns the deployment default mode, fallback workspace root, and current request-time policy section. Tool layers call resolve for each execution so a session\'s mode log and immutable cwd travel together to every enforcing capability.',
+    description: 'The sandbox-policy service (`ctx.sandboxPolicy`). Owns the deployment default mode, fallback workspace root, transient execution-scoped escalation grants (registerExecutionMode), and current request-time policy section. Tool layers call resolve for each execution so a session\'s mode log and immutable cwd travel together to every enforcing capability.',
     methods: [
       {
         signature: 'readonly defaultMode: SandboxMode',
@@ -3120,9 +3120,21 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the caller-owned disposer; concurrent limits remain in force.',
       },
       {
+        signature: 'limitMode(mode: SandboxMode): () => void',
+        description: 'Cap this instance\'s future resolutions at one mode, so no session, explicit override or delegated child resolves wider; a narrower standing or requested mode stays as it is.',
+        parameters: [{ name: 'mode', description: 'the widest mode any later resolution may return.' }],
+        returns: 'the caller-owned disposer; the strictest concurrent limit wins.',
+      },
+      {
+        signature: 'registerExecutionMode(token: symbol, mode: SandboxMode): () => void',
+        description: 'Scope an approved sandbox escalation to one enclosing execution, so the nested calls it makes resolve the approved mode without asking again. The grant is never persisted, never changes the session\'s standing mode, and never reaches another session, a later execution, or a subagent. Instance limits (limitMode) still cap every resolution under it.',
+        parameters: [{ name: 'token', description: 'the enclosing execution\'s identity, passed by its nested calls as `parent`.' }, { name: 'mode', description: 'the approved sandbox mode for the duration of that execution.' }],
+        returns: 'the disposer that removes the grant; call it when the execution settles.',
+      },
+      {
         signature: 'resolve(request: SandboxPolicyRequest = {}): SandboxExecutionPolicy',
-        description: 'Resolve the complete policy for one capability call. An approved explicit mode outranks the session\'s last `sandbox/mode` event, which outranks the deployment default. The session\'s effective working directory — its last logged `working-directory/change`, else its header cwd — is its workspace-write boundary, so a directory change moves the root with it while already-running operations and processes keep the policy they resolved. The configured root is the fallback for agentless calls and sessions without a cwd, except in a remote execution world, where no host root exists and a call without a session cwd fails instead. Configured extra roots and this Session\'s active registrations are snapshotted together.',
-        parameters: [{ name: 'request', description: 'optional session and approved mode override.' }],
+        description: 'Resolve the complete policy for one capability call. An approved explicit mode outranks the enclosing execution\'s registered escalation (registerExecutionMode), which outranks the session\'s last `sandbox/mode` event, which outranks the deployment default; an active instance limit caps the result. The session\'s effective working directory — its last logged `working-directory/change`, else its header cwd — is its workspace-write boundary, so a directory change moves the root with it while already-running operations and processes keep the policy they resolved. The configured root is the fallback for agentless calls and sessions without a cwd, except in a remote execution world, where no host root exists and a call without a session cwd fails instead. Configured extra roots and this Session\'s active registrations are snapshotted together.',
+        parameters: [{ name: 'request', description: 'optional session, approved mode override, and enclosing execution token.' }],
         returns: 'the fully resolved per-call mode and absolute workspace root.',
       },
       {
@@ -9062,7 +9074,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SandboxPolicyRequest',
-    declaration: 'export interface SandboxPolicyRequest {\n    session?: Session;\n    mode?: SandboxMode;\n}',
+    declaration: 'export interface SandboxPolicyRequest {\n    session?: Session;\n    mode?: SandboxMode;\n    parent?: symbol;\n}',
   },
   {
     name: 'SaveFileAttachment',
