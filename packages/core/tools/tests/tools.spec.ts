@@ -206,6 +206,26 @@ describe('ToolRuntime', () => {
     })
   })
 
+  it('deeply freezes a value a final-result policy replaces, which the registry did not freeze itself', async () => {
+    const ctx = await setup()
+    ctx.tools.register(echoTool)
+    ctx.on('tools/finalize-result', async (_exec, result, next) => {
+      await next()
+      return { ...result, value: { nested: { list: [1] } } }
+    })
+
+    const result = await ctx.tools.execute({
+      signal: testToolSignal,
+      callId: CallId('replaced-final-value'),
+      name: 'echo',
+      arguments: { text: 'body' },
+    })
+
+    expect(Object.isFrozen(result.value)).toBe(true)
+    expect(Object.isFrozen((result.value as { nested: unknown }).nested)).toBe(true)
+    expect(Object.isFrozen((result.value as { nested: { list: unknown[] } }).nested.list)).toBe(true)
+  })
+
   it('projects presentation metadata from the canonical value', async () => {
     const ctx = await setup()
     ctx.tools.register({

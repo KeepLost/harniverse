@@ -1992,6 +1992,7 @@ export class ToolRuntime extends Service {
     const violations = validateJsonSchemaValue(tool.output.schema, detached, 'value')
     if (violations.length > 0) throw new ToolOutputError(tool.name, violations)
     const value = deepFreeze(detached)
+    if (typeof detached === 'object' && detached !== null) frozenValues.add(detached)
     let rendered: ContentBlock[]
     try {
       rendered = tool.output.render(exec.arguments, value)
@@ -2066,8 +2067,24 @@ export class ToolRuntime extends Service {
       ...result.usage !== undefined ? { usage: result.usage } : {},
       ...result.concludesTurn === true ? { concludesTurn: true as const } : {},
     })
-    return deepFreeze({ ...detached, value: result.value })
+    // The presentation (`detached`) is deeply frozen by materialization. A
+    // value the registry froze and validated itself is walked no further: a
+    // large structured result is materialized several times on its way to
+    // the final result, and each walk costs the value's whole size.
+    const merged = { ...detached, value: result.value }
+    return isDeeplyFrozen(result.value) ? Object.freeze(merged) : deepFreeze(merged)
   }
+}
+
+/**
+ * Values {@link ToolRuntime.createSuccessResult} deeply froze after
+ * validating them; only the registry adds to it, for an object it froze itself.
+ */
+const frozenValues = new WeakSet<object>()
+
+/** Whether a result value is already deeply frozen by the registry (or is a scalar, which needs no freezing). */
+function isDeeplyFrozen(value: unknown): boolean {
+  return typeof value !== 'object' || value === null || frozenValues.has(value)
 }
 
 /** Mint a same-process correlation token whose identity is its value. */
