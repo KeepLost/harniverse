@@ -1710,7 +1710,7 @@ describe('diagnostics', () => {
     expect(infos).toHaveLength(2)
     const parseLine = (line: string): Record<string, string> =>
       Object.fromEntries(line.replace(/^tool-fs-search: /, '').split(' ').map(field => field.split('=') as [string, string]))
-    const [grep, glob] = infos.map(parseLine)
+    const [grep, glob] = infos.map(parseLine) as [Record<string, string>, Record<string, string>]
     expect(grep).toMatchObject({
       tool: 'grep',
       locality: 'local',

@@ -276,7 +276,7 @@ describe('web e2e: ultra-long session send latency', () => {
         ]
         const underSearch = await send(PROMPT_THREE)
         report.underSearchSendMs = underSearch.sendMs
-        report.sendStages.underSearch = sendStages[2]
+        report.underSearchSendStages = sendStages[2]
         const results = await Promise.all(searches)
         report.concurrentSearchMs = Math.round(performance.now() - searchesStarted)
         report.concurrentSearchErrors = results.filter(result => result.isError).length
