@@ -21,6 +21,8 @@
     "benchmark:browser:built": "tsx scripts/run-benchmark.ts --label browser-controller --max-tree-rss-mb 2048 -- pnpm exec vitest run --config vitest.web.perf.config.ts apps/web/tests/browser-controller.perf.ts",
     "benchmark:session-open": "npm run build && npm run benchmark:session-open:built",
     "benchmark:session-open:built": "tsx scripts/run-benchmark.ts --label session-open --max-tree-rss-mb 2048 -- pnpm exec vitest run --config vitest.benchmark.config.ts benchmarks/session-open.bench.ts",
+    "benchmark:search": "npm run build && npm run benchmark:search:built",
+    "benchmark:search:built": "tsx scripts/run-benchmark.ts --label tool-search --max-tree-rss-mb 2048 -- pnpm exec vitest run --config vitest.benchmark.config.ts benchmarks/tool-search.bench.ts",
     "benchmark:stream": "npm run build && npm run benchmark:stream:built",
     "benchmark:stream:built": "DSH_WEB_STRESS_CHUNKS=4000 tsx scripts/run-benchmark.ts --label web-streaming --max-tree-rss-mb 2048 -- pnpm exec vitest run --config vitest.web-stress.config.ts apps/web/stress-tests/reasoning-chunks.stress.ts",
     "benchmark:terminal": "npm run build && npm run benchmark:terminal:built",
