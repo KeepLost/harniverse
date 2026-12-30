@@ -78,6 +78,9 @@ type GateExecutor = (gate: Gate) => Promise<GateResult>
 type ResultObserver = (result: GateResult) => void
 
 const root = resolve(import.meta.dirname, '..')
+
+/** The browser scenario that owns the ultra-long session budget; it runs in its own job under a heap cap. */
+const LONG_SESSION_SCENARIO = 'apps/web/tests/long-session-send.e2e.ts'
 if (import.meta.main) {
   process.exitCode = await main(process.argv.slice(2))
 }
@@ -474,9 +477,6 @@ function ciConsumerGates(): Gate[] {
     builtBinSmokeGate(validatedBuild),
   ]
 }
-
-/** The browser scenario that owns the ultra-long session budget; it runs in its own job under a heap cap. */
-const LONG_SESSION_SCENARIO = 'apps/web/tests/long-session-send.e2e.ts'
 
 /**
  * Build once, then run only the ultra-long session scenario under a bounded

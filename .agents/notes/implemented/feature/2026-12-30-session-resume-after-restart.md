@@ -18,6 +18,10 @@ For each marker the scan resolves the session (a live Agent, or `ctx.agents.resu
 
 The capability ships as two packages. `packages/session/session-resume` (`@deepseek-ai/dsh-session-resume`) is the Host plugin behind the Web bundle's `session-resume` row: the `resume/*` events, the `resume` projection, the `/resume` command, the running markers, and the startup scan, with the client-safe vocabulary behind its `./types` export. `packages/client/ui-session-resume` (`@deepseek-ai/dsh-client-ui-session-resume`) is the browser plugin behind the `ui-session-resume` row next to the other `ui-*` client rows: the picker and the card, registered in `tsconfig.client.json`, the Web bundle's dependencies, and the module graph like every other client package. The Web bundle serves a browser half only from a `dsh-client-*` package mounted as its own row; a Host row's `dsh.client` declaration has no serving path.
 
+### Durable format
+
+`SESSION_FORMAT_VERSION` stays `0`. The three log-only event types `resume/mode`, `resume/asked` and `resume/decided` are additive under the permanent additive-only policy: a reader that does not know them refuses the log by the existing required-on-read rule, exactly as for every other session event, and no existing event, header field or fold changes. `pnpm run gen-session-contract-digest` refreshes the additive baseline in `docs/session-contract-digest.json`; `pnpm run verify-session-contract-digest` passes against it.
+
 ## Alternatives considered
 
 **Port the upstream global policy, settle timer, run reports, and selection-limit card.** The product decision fixes a per-session choice with no global setting; the settle timer cannot tell a deliberate restart from a crash loop for any one session, and run reports and a multi-session card serve a policy the product does not have.

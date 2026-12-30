@@ -8,25 +8,25 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { z as zod } from 'zod'
 import { installModelSelection, type Agent, type ModelSelectionRef } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { resolveSessionProfile } from '@deepseek-ai/dsh-agent-presets'
 import type { CommandResult } from '@deepseek-ai/dsh-commands'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { Session, SessionEvent, SessionId, TurnEndReason } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
-import { SessionAlreadyOwnedError } from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-session-projection/types'
 import type {} from '@deepseek-ai/dsh-storage-domain'
-import { CONTINUATION_TEXT, RESUME_CONCURRENCY, sessionResumeDomain, type SessionResumeDomain } from './domain.ts'
-import type { ResumeDecision, ResumeMode, ResumeView } from './types.ts'
+import {
+  CONTINUATION_TEXT, RESUME_CONCURRENCY, RESUME_MODES, foldResume, hasPendingQuestion, isInterruptedEnd, isResumeMode,
+  resumeModeOf, resumeViewSchema, sessionResumeDomain, wasInterrupted, MARKED, NO_RESUME, type SessionResumeDomain,
+} from './domain.ts'
+import type { ResumeDecision, ResumeView } from './types.ts'
 
 export type { ResumeDecision, ResumeMode, ResumeView } from './types.ts'
-export { CONTINUATION_TEXT, RESUME_CONCURRENCY, sessionResumeDomain } from './domain.ts'
 
-declare module '@deepseek-ai/dsh-llm/types' {
+declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     /** The continuation request the Host sends to a session it resumes after a restart. */
     'session-resume': { readonly kind: 'session-resume' }
@@ -36,93 +36,8 @@ declare module '@deepseek-ai/dsh-llm/types' {
 export const name = 'session-resume'
 export const inject = ['agents', 'agentLoop', 'sessions', 'sessionProjections', 'storageDomain']
 
-/** Supported per-session resume modes; `off` is the default. */
-export const RESUME_MODES: readonly ResumeMode[] = ['off', 'ask', 'on']
-
-/** Supported answers to a pending restart question. */
-export const RESUME_DECISIONS: readonly ResumeDecision[] = ['continue', 'dismiss']
-
-/** Wire schema of the `resume` Session projection. */
-const resumeViewSchema = zod.object({
-  mode: zod.enum(['off', 'ask', 'on']),
-  pending: zod.boolean(),
-}).strict() as unknown as zod.ZodType<ResumeView>
-
-const NO_RESUME: ResumeView = { mode: 'off', pending: false }
-
-/** Marker value: the session's latest Turn opened and has not ended since. */
-const MARKED = { marked: true } as const
-
+/** The `<off|ask|on>` hint the slash menu shows. */
 const COMMAND_HINT = '<off|ask|on>'
-
-/**
- * Fold the `resume` projection: the latest mode wins, and a `resume/asked` question stays pending until a
- * `resume/decided` answer or the next `turn/start`.
- * @param state - the projection value covering all prior events.
- * @param event - the next committed session event.
- * @returns the next value, or `state` itself when the event does not move it.
- */
-export function foldResume(state: ResumeView, event: SessionEvent): ResumeView {
-  switch (event.type) {
-    case 'resume/mode': return event.data.mode === state.mode ? state : { ...state, mode: event.data.mode }
-    case 'resume/asked': return state.pending ? state : { ...state, pending: true }
-    case 'resume/decided': return state.pending ? { ...state, pending: false } : state
-    case 'turn/start': return state.pending ? { ...state, pending: false } : state
-    default: return state
-  }
-}
-
-/**
- * Test whether a value names a resume mode.
- * @param value - candidate mode text.
- * @returns whether {@link RESUME_MODES} contains the value.
- */
-export function isResumeMode(value: string): value is ResumeMode {
-  return (RESUME_MODES as readonly string[]).includes(value)
-}
-
-/**
- * Read a session's resume mode from its durable events.
- * @param session - session whose effective mode should be resolved.
- * @returns the latest `resume/mode`, or `off` when the user chose none.
- */
-export function resumeModeOf(session: Session): ResumeMode {
-  const event = session.latestEvent(['resume/mode'])
-  return event?.type === 'resume/mode' ? event.data.mode : 'off'
-}
-
-/**
- * Test whether a Turn end reason leaves the session resumable: a persistence repair closed a crash-orphaned Turn,
- * or Agent disposal cancelled the Turn while the Host kept running.
- * @param reason - the `turn/end` reason.
- * @returns whether the Turn counts as interrupted.
- */
-export function isInterruptedEnd(reason: TurnEndReason): boolean {
-  return reason.kind === 'interrupted'
-    || (reason.kind === 'aborted' && reason.reason.kind === 'disposed')
-}
-
-/**
- * Test whether a session's latest Turn was interrupted: it never ended, or it ended through {@link isInterruptedEnd}.
- * A session with no Turn, or one whose latest Turn completed, failed, was blocked, or was stopped by the user, is not.
- * @param session - session whose latest Turn boundary should be read.
- * @returns whether the latest Turn counts as interrupted.
- */
-export function wasInterrupted(session: Session): boolean {
-  const boundary = session.latestEvent(['turn/start', 'turn/end'])
-  if (boundary === undefined) return false
-  if (boundary.type === 'turn/start') return true
-  return boundary.type === 'turn/end' && isInterruptedEnd(boundary.data.reason)
-}
-
-/**
- * Test whether a `resume/asked` question still waits for the user.
- * @param session - session whose question should be read.
- * @returns whether the latest of `resume/asked`, `resume/decided`, and `turn/start` is the question.
- */
-export function hasPendingQuestion(session: Session): boolean {
-  return session.latestEvent(['resume/asked', 'resume/decided', 'turn/start'])?.type === 'resume/asked'
-}
 
 /** Resolve one persisted ordinary session to a live Agent with its recorded preset and model. */
 async function resolveAgent(ctx: Context, sessionId: SessionId): Promise<Agent> {
@@ -328,7 +243,8 @@ export async function apply(ctx: Context): Promise<void> {
         await restore(sessionId)
       } catch (error) {
         // Another process owns the session's writer; its marker stays for the process that holds it.
-        if (error instanceof SessionAlreadyOwnedError) {
+        // The optional persistence backend names its lease error; the type is not loaded at module scope.
+        if (error instanceof Error && error.name === 'SessionAlreadyOwnedError') {
           logger.warn(`session-resume: session "${sessionId}" is owned by another Host; its marker stays`, error)
           continue
         }

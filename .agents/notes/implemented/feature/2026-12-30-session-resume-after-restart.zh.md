@@ -18,6 +18,10 @@ Host 重启会停止所有正在运行的一轮工作。会话下次加载时，
 
 该能力由两个包交付。`packages/session/session-resume`（`@deepseek-ai/dsh-session-resume`）是 Web bundle 中 `session-resume` 行背后的 Host 插件：`resume/*` 事件、`resume` 投影、`/resume` 命令、运行标记和启动扫描，客户端安全的词汇通过其 `./types` 导出提供。`packages/client/ui-session-resume`（`@deepseek-ai/dsh-client-ui-session-resume`）是其他 `ui-*` 客户端行旁边 `ui-session-resume` 行背后的浏览器插件：选择器与卡片，与其他每个客户端包一样注册在 `tsconfig.client.json`、Web bundle 的依赖和模块图中。Web bundle 只从作为独立行挂载的 `dsh-client-*` 包提供浏览器半部；Host 行的 `dsh.client` 声明没有任何提供路径。
 
+### 持久格式
+
+`SESSION_FORMAT_VERSION` 保持为 `0`。三个仅记日志的事件类型 `resume/mode`、`resume/asked` 与 `resume/decided` 在永久「只做加性变更」的策略下属于加性新增：不认识它们的读取方按既有的「读取时必须识别」规则拒绝该日志，与其他所有会话事件完全一致；没有任何既有事件、头字段或折叠被改变。`pnpm run gen-session-contract-digest` 刷新 `docs/session-contract-digest.json` 中的加性基线；`pnpm run verify-session-contract-digest` 对其通过。
+
 ## Alternatives considered
 
 **移植上游的全局策略、稳定计时器、运行报告和选择上限卡片。** 产品决定确定了没有全局设置的按会话选择；稳定计时器无法针对任一会话区分有意重启与崩溃循环，而运行报告和多会话卡片服务于产品并不具备的策略。

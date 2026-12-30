@@ -12,7 +12,6 @@ import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import type { Session } from '@deepseek-ai/dsh-session'
-import { CONTINUATION_TEXT } from '@deepseek-ai/dsh-session-resume'
 import {
   assertFixtureInventory, captureStableAria, compareOrRefreshGolden,
   launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold,
@@ -131,7 +130,10 @@ describe('web e2e: per-session resume after a Host restart', () => {
     await settled
     expect(session.latestEvent(['resume/decided'])?.data).toEqual({ decision: 'continue' })
     const continuation = session.events.find(event => event.type === 'user/message' && event.data.source.kind === 'session-resume')
-    expect(continuation?.type === 'user/message' && continuation.data.content).toEqual([{ type: 'text', text: CONTINUATION_TEXT }])
+    const delivered = continuation?.type === 'user/message' ? continuation.data.content : undefined
+    const text = delivered?.[0]?.type === 'text' ? delivered[0].text : ''
+    expect(delivered).toHaveLength(1)
+    expect(text).toMatch(/^The Harness was restarted while you were working in this session\./u)
     expect(scaffold.ctx.sessionProjections.snapshot(session).values.resume).toEqual({ mode: 'ask', pending: false })
     await expect.poll(() => card.count(), { timeout: 10_000 }).toBe(0)
     expect(tripwire.pageErrors).toEqual([])

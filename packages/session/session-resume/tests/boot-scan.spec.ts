@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { SessionAlreadyOwnedError } from '@deepseek-ai/dsh-session-persistence'
-import { CONTINUATION_TEXT } from '../src/index.ts'
+import { CONTINUATION_TEXT } from '../src/domain.ts'
 import {
   appendLog, COMPLETED, DISPOSED, fakeAgent, harness, INTERRUPTED, seedMarkers, USER_STOPPED,
   type HarnessRun, type LatestTurn, type Script, type Seed, type TurnEndReason,

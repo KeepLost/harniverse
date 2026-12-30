@@ -1,7 +1,8 @@
 /** The `/resume` command: bare report, mode persistence, validation, and the continue / dismiss decisions. */
 import { describe, expect, it } from 'vitest'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { CONTINUATION_TEXT, foldResume, isResumeMode, resumeModeOf, type ResumeView } from '../src/index.ts'
+import { CONTINUATION_TEXT, foldResume, isResumeMode, resumeModeOf } from '../src/domain.ts'
+import type { ResumeView } from '../src/types.ts'
 import { COMPLETED, fakeAgent, harness, type HarnessRun, type Script } from './helpers/harness.ts'
 
 interface Bench {

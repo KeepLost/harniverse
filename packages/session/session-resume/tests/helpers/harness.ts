@@ -40,7 +40,7 @@ export interface Script {
 }
 
 /** Persistence the cold resume reads. */
-export interface PersistenceScript {
+interface PersistenceScript {
   headers: SessionHeader[]
   requestConfig?: { provider: string; model: string; reasoningEffort?: ReasoningEffortId }
   /** Runs inside the persistence read; a rejection models a failing or gated resume. */
@@ -57,7 +57,7 @@ export interface Seed {
 }
 
 /** One cold resume the Agent registry received. */
-export interface ResumeCall {
+interface ResumeCall {
   readonly resumeSessionId: SessionId
   readonly agentOptions: unknown
   readonly setup?: (agentCtx: unknown) => Promise<void>
