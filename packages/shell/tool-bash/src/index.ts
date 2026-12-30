@@ -331,9 +331,15 @@ export function apply(ctx: Context, config: Config = {}): void {
   const warn = (message: string): void => {
     ctx.logger.warn(message)
   }
-  /** Resolve the complete standing policy for this call when a confining executor is mounted. */
+  /**
+   * Resolve the complete standing policy for this call when a confining executor is mounted: the session's,
+   * or the enclosing execution's approved grant for a nested call.
+   */
   const resolveSandboxPolicy = (exec: ToolExecution): SandboxExecutionPolicy | undefined =>
-    sandboxPolicy?.resolve(exec.agent === undefined ? {} : { session: exec.agent.session })
+    sandboxPolicy?.resolve({
+      ...exec.agent === undefined ? {} : { session: exec.agent.session },
+      ...exec.parent === undefined ? {} : { parent: exec.parent },
+    })
 
   /**
    * Resolve a sandbox-escalation request through `ctx.approval` BEFORE

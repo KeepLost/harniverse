@@ -101,6 +101,12 @@
     - id: scheduler
       name: '@deepseek-ai/dsh-scheduler'
 
+    # Per-session resume after a Host restart: the /resume off|ask|on command,
+    # durable running markers, and the startup scan that continues or asks
+    # about every ordinary session whose latest turn the restart interrupted.
+    - id: session-resume
+      name: '@deepseek-ai/dsh-session-resume'
+
     # Resource governor: metering of correlated shell/terminal spawns, tiered
     # memory enforcement, shared-pool session quotas, and the governor Remote.
     - id: governor
@@ -651,6 +657,11 @@
 
     - id: ui-permission
       name: '@deepseek-ai/dsh-client-ui-permission-presets'
+
+    # Per-session resume: the /resume popupSelect over the resume projection
+    # and the restart question card in the composer's input dock.
+    - id: ui-session-resume
+      name: '@deepseek-ai/dsh-client-ui-session-resume'
 
     # The agent-preset row in General settings: the default preset for
     # sessions created later. Absent a roster it renders nothing.

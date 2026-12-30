@@ -18,6 +18,7 @@ import { join, resolve as resolvePath } from 'node:path'
 import { CallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH } from '@deepseek-ai/dsh-tools'
+import type { ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import * as ToolTasks from '@deepseek-ai/dsh-tool-jobs'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
@@ -774,6 +775,30 @@ describe('sandbox escalation through ctx.approval', () => {
     ctx.approval.request = () => Promise.resolve('rogue' as ApprovalOutcome)
     const result = await call(ctx, 'pwsh', escalate, sandboxAgent())
     expect(text(result)).toContain('unreachable variant in EscalationOutcome')
+  })
+
+  it('resolves a nested call under its enclosing execution\'s approved mode without asking again', async () => {
+    const { ctx, bash } = await setupSandboxed(true)
+    const prompted = vi.fn()
+    ctx.on('approval/request', () => { prompted(); return Promise.resolve<ApprovalOutcome>('allowed-once') })
+    const agent = sandboxAgent('read-only', ctx)
+    const parent = Symbol('run_code') as ToolExecutionToken
+    const release = ctx.sandboxPolicy.registerExecutionMode(parent, 'danger-full-access')
+    // The session stands at read-only; the enclosing grant outranks it, and a nested request for that same mode is redundant.
+    const nested = await ctx.tools.execute({
+      signal: testToolSignal, callId: CallId('nested'), name: 'pwsh',
+      arguments: { ...escalate, sandbox_permissions: 'danger-full-access' }, agent, parent,
+    })
+    expect(nested.isError, text(nested)).toBe(false)
+    expect(bash.modes).toEqual(['danger-full-access'])
+    expect(prompted).not.toHaveBeenCalled()
+    release()
+    const released = await ctx.tools.execute({
+      signal: testToolSignal, callId: CallId('released'), name: 'pwsh',
+      arguments: { command: 'Write-Output ok', description: 'after release' }, agent, parent,
+    })
+    expect(released.isError, text(released)).toBe(false)
+    expect(bash.modes).toEqual(['danger-full-access', 'read-only'])
   })
 })
 

@@ -13,11 +13,12 @@ import {
   type HarvestedLog,
   type NormalizeContext,
 } from '@deepseek-ai/dsh-acp-snapshot'
-import { LOADER_SMOKE_TEST_TIMEOUT_MS, runLoaderSmoke } from '@deepseek-ai/dsh-loader-smoke'
+import { LOADER_SMOKE_TEST_TIMEOUT_MS, resolveExampleLaunch, runLoaderSmoke } from '@deepseek-ai/dsh-loader-smoke'
 import {
   decompressZstdFrame,
   scanZstdFrames,
 } from '@deepseek-ai/dsh-session-persistence-jsonl/src/zstd.ts'
+import { execa } from 'execa'
 import { describe, expect, it } from 'vitest'
 
 const snapshotsDir = join(dirname(fileURLToPath(import.meta.url)), 'snapshots')
@@ -244,6 +245,33 @@ async function persistedLogs(cwd: string, root: string = join(cwd, '.sessions'))
   }))
 }
 
+/**
+ * Run the product `dsh` once more inside an existing smoke directory, for the
+ * scenarios that need two invocations in one home.
+ */
+async function runProduct(cwd: string, args: readonly string[]): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  const launch = resolveExampleLaunch({
+    srcBin: dshBinScript,
+    configArgs: args,
+    tsconfigPath,
+    env: {
+      DSH_HOME: join(cwd, '.dsh'),
+      DSH_AGENTS_HOME: join(cwd, '.agents'),
+      NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
+    },
+  })
+  const result = await execa(launch.command, launch.args, {
+    cwd,
+    env: { ...process.env, ...launch.env },
+    input: '',
+    timeout: PRODUCT_PROFILE_PROCESS_TIMEOUT_MS,
+    killSignal: 'SIGKILL',
+    reject: false,
+    stripFinalNewline: false,
+  })
+  return { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode ?? -1 }
+}
+
 /** Install the keyless product-CLI adapter into the temporary headless profile. */
 async function prepareCliMockFixture(cwd: string): Promise<void> {
   const fixtureDir = join(cwd, '.dsh', 'profiles', 'headless', 'snapshot-fixtures')
@@ -312,6 +340,92 @@ describe('headless stream-json snapshots', () => {
     expect(result.stdout).toBe(`CLI tool round trip complete: CLI_TOOL_ROUND_TRIP${suffix}\n`)
     expect(result.stderr).toBe('')
   }, PRODUCT_PROFILE_PROCESS_TIMEOUT_MS + 15_000)
+
+  it('applies --model, --permission and --timeout to one product headless run', async () => {
+    const result = await runLoaderSmoke({
+      label: 'product headless per-run controls',
+      tempDirPrefix: 'headless-snapshot-controls-',
+      binScript: dshBinScript,
+      configPath: headlessOverlayPath,
+      binArgs: [
+        '--profile', 'headless', '--patch', headlessOverlayPath, '--json',
+        '--model', 'cli-mock/cli-mock', '--permission', 'read-only', '--timeout', '30s',
+        'Use the fixture tool.',
+      ],
+      tsconfigPath,
+      prepare: prepareCliMockFixture,
+      processTimeoutMs: PRODUCT_PROFILE_PROCESS_TIMEOUT_MS,
+    })
+    const rows = result.stdout.trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
+    expect(rows[0]).toMatchObject({
+      type: 'session', mode: 'read-only', provider: 'cli-mock', model: 'cli-mock', resumed: false,
+    })
+    expect(rows.at(-1)).toMatchObject({ type: 'final', reason: { kind: 'completed' } })
+    expect(result.stderr).toBe('')
+  }, PRODUCT_PROFILE_PROCESS_TIMEOUT_MS + 15_000)
+
+  it('refuses a --permission wider than the session through the product headless profile command', async () => {
+    const result = await runLoaderSmoke({
+      label: 'product headless wide permission refusal',
+      tempDirPrefix: 'headless-snapshot-wide-permission-',
+      binScript: dshBinScript,
+      configPath: headlessOverlayPath,
+      binArgs: ['--profile', 'headless', '--patch', headlessOverlayPath, '--json', '--permission', 'danger-full-access', 'Never prompted.'],
+      tsconfigPath,
+      expectedExitCode: 1,
+      prepare: prepareCliMockFixture,
+      processTimeoutMs: PRODUCT_PROFILE_PROCESS_TIMEOUT_MS,
+    })
+    expect(JSON.parse(result.stdout)).toEqual({
+      type: 'error', code: 'INVALID_PERMISSION', message: '--permission danger-full-access is wider than the effective workspace-write',
+    })
+    expect(result.stderr).toBe('dsh: --permission danger-full-access is wider than the effective workspace-write\n')
+  }, PRODUCT_PROFILE_PROCESS_TIMEOUT_MS + 15_000)
+
+  it('lists the models --model accepts through the product headless profile command', async () => {
+    const result = await runLoaderSmoke({
+      label: 'product headless models listing',
+      tempDirPrefix: 'headless-snapshot-models-',
+      binScript: dshBinScript,
+      configPath: headlessOverlayPath,
+      binArgs: ['--profile', 'headless', '--patch', headlessOverlayPath, 'models'],
+      tsconfigPath,
+      prepare: prepareCliMockFixture,
+      processTimeoutMs: PRODUCT_PROFILE_PROCESS_TIMEOUT_MS,
+    })
+    expect(result.stderr).toBe('')
+    expect(result.stdout).toBe(`${JSON.stringify([{ provider: 'cli-mock', id: 'cli-mock', name: 'CLI mock' }], null, 2)}\n`)
+  }, PRODUCT_PROFILE_PROCESS_TIMEOUT_MS + 15_000)
+
+  it('lists the top-level sessions of the home through the product headless profile command', async () => {
+    const product = ['--profile', 'headless', '--patch', headlessOverlayPath]
+    let seededCwd = ''
+    const result = await runLoaderSmoke({
+      label: 'product headless sessions listing',
+      tempDirPrefix: 'headless-snapshot-sessions-',
+      binScript: dshBinScript,
+      configPath: headlessOverlayPath,
+      binArgs: [...product, 'sessions'],
+      tsconfigPath,
+      prepare: async (cwd) => {
+        seededCwd = cwd
+        await prepareCliMockFixture(cwd)
+        const seeded = await runProduct(cwd, [...product, '--json', 'Seed one session for the listing.'])
+        expect(seeded.exitCode, seeded.stderr).toBe(0)
+      },
+      processTimeoutMs: PRODUCT_PROFILE_PROCESS_TIMEOUT_MS,
+    })
+    expect(result.stderr).toBe('')
+    const document: unknown = JSON.parse(result.stdout)
+    expect(document).toEqual([{
+      id: expect.stringMatching(/^session-/u) as string,
+      createdAt: expect.any(Number) as number,
+      cwd: seededCwd,
+      title: expect.any(String) as string,
+    }])
+    // One pretty-printed document with the engine's field order and a trailing newline.
+    expect(result.stdout).toBe(`${JSON.stringify(document, null, 2)}\n`)
+  }, PRODUCT_PROFILE_PROCESS_TIMEOUT_MS * 2 + 15_000)
 
   it('prints a terminal model failure through the product headless profile command', async () => {
     const result = await runLoaderSmoke({

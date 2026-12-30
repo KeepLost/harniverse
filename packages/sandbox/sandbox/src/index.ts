@@ -10,6 +10,7 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 
 export {
+  ESCALATION_SCHEMA_FIELDS,
   ESCALATION_TARGETS,
   WIDER_MODES,
   approveEscalation,
@@ -18,7 +19,7 @@ export {
   sandboxDenialMarker,
   validateEscalationArgs,
 } from './escalation.ts'
-export type { EscalationApproval, EscalationApprover, EscalationOutcome, EscalationRequest } from './escalation.ts'
+export type { EscalationApproval, EscalationApprover, EscalationOutcome, EscalationRequest, EscalationSchemaFields } from './escalation.ts'
 export { canonicalPath, workspaceWritableRoots, writableRoots, SandboxInvalidRootError } from './roots.ts'
 
 /**

@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { CallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime, { type ToolResult } from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { type ToolExecutionToken, type ToolResult } from '@deepseek-ai/dsh-tools'
 import { FileSystem, FsError, FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
 import { applyHunks } from '@deepseek-ai/dsh-fs-patch'
 import type { PatchHunk } from '@deepseek-ai/dsh-fs-patch'
@@ -1008,6 +1008,38 @@ describe('sandbox escalation API (write/edit)', () => {
     const result = await call(ctx, 'write', { file_path: 'a.txt', content: 'x', sandbox_permissions: 'danger-full-access', justification: 'why' }, escalationAgent())
     expect(result.isError).toBe(true)
     expect(text(result)).toContain('no approval service is composed')
+  })
+
+  it('a nested write resolves its enclosing execution\'s approved mode without asking again, and the standing mode after release', async () => {
+    const { ctx, fs } = await setupConfining({ approval: true })
+    const prompted = vi.fn()
+    ctx.on('approval/request', () => { prompted(); return Promise.resolve('allowed-once' as const) })
+    // The session stands at read-only; the enclosing grant outranks it, and a nested request for that same mode is redundant.
+    const agent = escalationAgent([{ type: 'sandbox/mode', data: { mode: 'read-only' } }]) as never
+    const parent = Symbol('run_code') as ToolExecutionToken
+    const release = ctx.sandboxPolicy.registerExecutionMode(parent, 'danger-full-access')
+    const nested = await ctx.tools.execute({
+      callId: CallId('call-fs-nested'),
+      name: 'write',
+      arguments: { file_path: 'a.txt', content: 'x', sandbox_permissions: 'danger-full-access', justification: 'the program needs it' },
+      agent,
+      signal: new AbortController().signal,
+      parent,
+    })
+    expect(nested.isError, text(nested)).toBe(false)
+    expect(fs.stamped).toEqual([{ mode: 'danger-full-access', workspaceRoot: resolve('/session-project') }])
+    expect(prompted).not.toHaveBeenCalled()
+    release()
+    const released = await ctx.tools.execute({
+      callId: CallId('call-fs-released'),
+      name: 'write',
+      arguments: { file_path: 'a.txt', content: 'x' },
+      agent,
+      signal: new AbortController().signal,
+      parent,
+    })
+    expect(released.isError, text(released)).toBe(false)
+    expect(fs.stamped.at(-1)).toEqual({ mode: 'read-only', workspaceRoot: resolve('/session-project') })
   })
 
   it('escalation with an approval service but no agent fails closed', async () => {

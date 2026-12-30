@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/bundle/headless/README.md
-README.md: fbbc703665557c06ce44246fea73225422c727cd
-README.zh.md: 9683c7b7f569bc0976caa421ae0b4f1335cbad44
+README.md: c3d9a98a828e42a2d47170e9e84a55749f2a551c
+README.zh.md: e97790a983bf88a78c769578b3fadfc66845d124

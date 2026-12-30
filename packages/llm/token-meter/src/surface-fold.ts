@@ -20,7 +20,7 @@ import { estimateMessage } from './estimate.ts'
 export interface SurfaceTokenFold {
   /** Heuristic price of the event's own message; 0 when it derives none. */
   readonly tokens: number
-  /** The surface after the event, detached from the input. */
+  /** The surface after the event: the input extended in place, or a new array after a replacement. */
   readonly nodes: TokenSurfaceNode[]
   /** Signed change in the surface total: `tokens` minus anything shadowed. */
   readonly deltaTokens: number
@@ -29,9 +29,13 @@ export interface SurfaceTokenFold {
 /**
  * Fold one surface event onto a priced surface.
  *
- * Total and allocation-fresh: the caller assigns the result rather than
- * mutating in place, so a throw here leaves the caller's state untouched and
- * the same malformed event fails identically on every retry.
+ * Total: the caller assigns the result. A throw leaves the caller's state
+ * untouched because every fallible step precedes the mutation, and the same
+ * malformed event fails identically on every retry. An append extends the
+ * caller's array in place — copying it per append makes a cold fold of S
+ * surface events cost O(S²) — while a replacement builds a new array; both
+ * holders of a surface (`measure()` and the checkpoint snapshot) copy it
+ * before keeping it.
  * @param nodes - the priced surface preceding this event, in model-visible order.
  * @param event - the surface event to place.
  * @returns the event's price, the next surface, and the signed total delta.
@@ -40,14 +44,15 @@ export interface SurfaceTokenFold {
  *   corruption and must fail loud rather than skip the event.
  */
 export function foldSurfaceTokens(
-  nodes: readonly TokenSurfaceNode[],
+  nodes: TokenSurfaceNode[],
   event: SurfaceEvent,
 ): SurfaceTokenFold {
   const message = deriveEventMessage(event)
   const tokens = message === null ? 0 : estimateMessage(message)
   const op = event.surfaceOp
   if (op === 'append') {
-    return { tokens, nodes: [...nodes, { seq: event.seq, tokens }], deltaTokens: tokens }
+    nodes.push({ seq: event.seq, tokens })
+    return { tokens, nodes, deltaTokens: tokens }
   }
   const startIdx = nodes.findIndex(node => node.seq === op.start)
   const endIdx = nodes.findIndex(node => node.seq === op.end)
@@ -59,6 +64,7 @@ export function foldSurfaceTokens(
   const removed = nodes
     .slice(startIdx, endIdx + 1)
     .reduce((total, node) => total + node.tokens, 0)
+  // Every check has passed, so the replacement edits a copy without a fallible step left.
   const next = [...nodes]
   next.splice(startIdx, endIdx - startIdx + 1, { seq: event.seq, tokens })
   return { tokens, nodes: next, deltaTokens: tokens - removed }

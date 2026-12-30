@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { jsonSchemaToTs, renderToolsSdk } from '@deepseek-ai/dsh-tools/src/ts-types.ts'
+import { jsonSchemaToTs, omitSandboxParameters, projectBindingSchema, renderToolsSdk } from '@deepseek-ai/dsh-tools/src/ts-types.ts'
 import type { ToolSdkSchema } from '@deepseek-ai/dsh-tools/src/ts-types.ts'
+import type { ToolSchema } from '@deepseek-ai/dsh-llm'
 import { parameterSchemaSpecToJsonSchema } from '@deepseek-ai/dsh-tools'
 
 describe('jsonSchemaToTs', () => {
@@ -180,5 +181,64 @@ describe('renderToolsSdk', () => {
     const text = renderToolsSdk([])
     expect(text).toContain('interface ToolArgsMap {}')
     expect(text).toContain('interface ToolOutputMap {}')
+  })
+})
+
+describe('omitSandboxParameters', () => {
+  const permissions = { type: 'string', enum: ['workspace-write', 'danger-full-access'], description: 'Omit for ordinary calls.' }
+  const justification = { type: 'string', description: 'Omit unless sandbox_permissions is present.' }
+  const pair = {
+    type: 'object',
+    properties: { command: { type: 'string' }, sandbox_permissions: permissions, justification },
+    required: ['command'],
+  }
+  const stripped = { type: 'object', properties: { command: { type: 'string' } } }
+
+  it('strips the escalation pair from an object schema, keeping every other property and the remaining required list', () => {
+    expect(omitSandboxParameters(pair)).toEqual({ ...stripped, required: ['command'] })
+    expect(omitSandboxParameters({ ...pair, required: ['command', 'sandbox_permissions', 'justification'] })).toEqual({ ...stripped, required: ['command'] })
+    // Nothing stays required once the pair carried the whole list, and a schema without a required list gains none.
+    expect(omitSandboxParameters({ ...pair, required: ['justification'] })).toEqual(stripped)
+    expect(omitSandboxParameters({ type: 'object', properties: pair.properties })).toEqual(stripped)
+    // An unrelated field survives beside the pair, and the input is not mutated.
+    const withExtra = { ...pair, properties: { ...pair.properties, workdir: { type: 'string' } } }
+    expect(omitSandboxParameters(withExtra)).toEqual({ ...stripped, properties: { ...stripped.properties, workdir: { type: 'string' } }, required: ['command'] })
+    expect(withExtra.properties).toHaveProperty('sandbox_permissions')
+  })
+
+  it('returns the input untouched without the pair, or for a schema that is not an object with properties', () => {
+    const untouched: Record<string, unknown>[] = [
+      // A reason alone, a permissions field without the closed target enum, or an enum outside the vocabulary.
+      { type: 'object', properties: { justification } },
+      { type: 'object', properties: { sandbox_permissions: { type: 'string' }, justification } },
+      { type: 'object', properties: { sandbox_permissions: { type: 'string', enum: [] }, justification } },
+      { type: 'object', properties: { sandbox_permissions: { type: 'string', enum: ['read-only'] }, justification } },
+      { type: 'object', properties: { sandbox_permissions: permissions, justification: { type: 'number' } } },
+      {},
+      { type: 'string' },
+      { type: 'object' },
+      { type: 'object', properties: null },
+      { type: 'object', properties: [['command']] },
+    ]
+    for (const parameters of untouched) {
+      expect(omitSandboxParameters(parameters)).toBe(parameters)
+    }
+  })
+})
+
+describe('projectBindingSchema', () => {
+  it('omits the escalation pair from the projected schema only when the runtime confines', () => {
+    const parameters = parameterSchemaSpecToJsonSchema({
+      command: { type: 'string', required: true },
+      sandbox_permissions: { type: 'string', enum: ['workspace-write', 'danger-full-access'], description: 'Omit for ordinary calls.' },
+      justification: { type: 'string', description: 'Omit unless sandbox_permissions is present.' },
+    }) as unknown as Record<string, unknown>
+    const schema: ToolSchema = { name: 'bash', description: 'Run a shell command.', parameters }
+    expect(projectBindingSchema(schema, false)).toBe(schema)
+    expect(projectBindingSchema(schema, true)).toEqual({
+      name: 'bash',
+      description: 'Run a shell command.',
+      parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
+    })
   })
 })

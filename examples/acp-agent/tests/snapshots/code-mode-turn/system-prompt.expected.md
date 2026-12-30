@@ -55,10 +55,6 @@ interface ToolArgsMap {
     workdir?: string;
     /** Run in the background and return a job id immediately (collect with job_output, stop with job_kill). No timeout applies. */
     run_in_background?: boolean;
-    /** Omit for ordinary calls. Set only when retrying the exact same command after a sandbox denial, using the narrowest strictly wider mode; never send the current or a narrower mode. */
-    sandbox_permissions?: "workspace-write" | "danger-full-access";
-    /** Omit unless sandbox_permissions is present. Then provide one non-empty sentence explaining why this exact retry needs wider access; never send an empty string. */
-    justification?: string;
   } & Record<string, JsonValue>;
   /** Create one persisted same-session completion goal when the current direct human request is a long-running objective that should continue across autonomous goal rounds. You may infer that intent without requiring the user to say "create a goal". Do not use this for trivial single-turn work. Execution rejects non-human and subagent authority. While the goal is active, each time you stop the system injects another round automatically, up to max_goal_rounds; the rounds end when the goal is completed, paused, or blocked. */
   create_goal: {
@@ -77,10 +73,6 @@ interface ToolArgsMap {
     new_string: string;
     /** Replace all matches. Defaults to false; when false, old_string must appear exactly once. */
     replace_all?: boolean;
-    /** Omit for ordinary operations. Set only when retrying the exact same operation after a sandbox denial, using the narrowest strictly wider mode; never send the current or a narrower mode. */
-    sandbox_permissions?: "workspace-write" | "danger-full-access";
-    /** Omit unless sandbox_permissions is present. Then provide one non-empty sentence explaining why this exact retry needs wider access; never send an empty string. */
-    justification?: string;
   } & Record<string, JsonValue>;
   /** Read the current same-session goal, including its exact id/revision, objective, phase, completed continuation rounds, round limit, blocker reason when present, and whether another continuation is armed. Call this before updating a goal. */
   get_goal: Record<string, JsonValue>;
@@ -283,10 +275,6 @@ interface ToolArgsMap {
     file_path: string;
     /** Full text content to write. New files are UTF-8; a read legacy file is written back in its original encoding. */
     content: string;
-    /** Omit for ordinary operations. Set only when retrying the exact same operation after a sandbox denial, using the narrowest strictly wider mode; never send the current or a narrower mode. */
-    sandbox_permissions?: "workspace-write" | "danger-full-access";
-    /** Omit unless sandbox_permissions is present. Then provide one non-empty sentence explaining why this exact retry needs wider access; never send an empty string. */
-    justification?: string;
   } & Record<string, JsonValue>;
 }
 

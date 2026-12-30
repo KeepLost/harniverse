@@ -82,6 +82,59 @@ describe('SandboxPolicyService', () => {
     await ctx.fiber.dispose()
   })
 
+  it('narrows every resolution to the strictest active limit, including explicit overrides', async () => {
+    const ctx = await mounted({ mode: 'danger-full-access' })
+    const target = session('restricted')
+    const readOnly = ctx.sandboxPolicy.limitMode('read-only')
+    const writes = ctx.sandboxPolicy.limitMode('workspace-write')
+    expect(ctx.sandboxPolicy.resolve({ mode: 'danger-full-access' }).mode).toBe('read-only')
+    expect(ctx.sandboxPolicy.resolve({ session: target }).mode).toBe('read-only')
+    readOnly()
+    expect(ctx.sandboxPolicy.resolve({ mode: 'danger-full-access' }).mode).toBe('workspace-write')
+    setSandboxMode(target, 'read-only')
+    expect(ctx.sandboxPolicy.resolve({ session: target }).mode).toBe('read-only')
+    writes()
+    expect(ctx.sandboxPolicy.resolve({ session: target }).mode).toBe('read-only')
+    expect(ctx.sandboxPolicy.resolve({ mode: 'danger-full-access' }).mode).toBe('danger-full-access')
+    await ctx.fiber.dispose()
+  })
+
+  it('resolves nested calls under an enclosing execution\'s registered mode until that execution releases it', async () => {
+    const ctx = await mounted({ mode: 'read-only' })
+    const target = session('escalated', '/projects/escalated')
+    const other = session('other', '/projects/other')
+    const token = Symbol('run_code')
+    expect(ctx.sandboxPolicy.resolve({ session: target, parent: token }).mode).toBe('read-only')
+    const release = ctx.sandboxPolicy.registerExecutionMode(token, 'danger-full-access')
+    expect(ctx.sandboxPolicy.resolve({ session: target, parent: token })).toEqual({
+      mode: 'danger-full-access',
+      workspaceRoot: resolve('/projects/escalated'),
+      sessionId: 'escalated',
+    })
+    // The grant follows the token only: another session's call under the same
+    // token keeps its own root, a call without the token keeps the session mode,
+    // and an explicit approved mode still outranks the enclosing execution.
+    expect(ctx.sandboxPolicy.resolve({ session: other, parent: token }).workspaceRoot).toBe(resolve('/projects/other'))
+    expect(ctx.sandboxPolicy.resolve({ session: target }).mode).toBe('read-only')
+    expect(ctx.sandboxPolicy.resolve({ session: target, parent: token, mode: 'workspace-write' }).mode).toBe('workspace-write')
+    release()
+    expect(ctx.sandboxPolicy.resolve({ session: target, parent: token }).mode).toBe('read-only')
+    await ctx.fiber.dispose()
+  })
+
+  it('caps an enclosing execution mode at the active instance limit', async () => {
+    const ctx = await mounted({ mode: 'read-only' })
+    const target = session('escalated', '/projects/escalated')
+    setSandboxMode(target, 'workspace-write')
+    const token = Symbol('run_code')
+    ctx.sandboxPolicy.registerExecutionMode(token, 'danger-full-access')
+    const writes = ctx.sandboxPolicy.limitWrites()
+    expect(ctx.sandboxPolicy.resolve({ session: target, parent: token }).mode).toBe('workspace-write')
+    writes()
+    expect(ctx.sandboxPolicy.resolve({ session: target, parent: token }).mode).toBe('danger-full-access')
+    await ctx.fiber.dispose()
+  })
+
   it('defaults to read-only under the process cwd', async () => {
     const ctx = await mounted()
     expect(ctx.sandboxPolicy.defaultMode).toBe('read-only')

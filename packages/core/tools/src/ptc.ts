@@ -15,8 +15,12 @@ import type { PtcJsonValue, PtcOutput, PtcBindingFunction, PtcRunResult, PtcRunt
 import { isDeepStrictEqual } from 'node:util'
 import { snapshotJsonValue } from '@deepseek-ai/dsh-session'
 import type { JsonValue } from '@deepseek-ai/dsh-session'
+import { ESCALATION_SCHEMA_FIELDS, approveEscalation, validateEscalationArgs } from '@deepseek-ai/dsh-sandbox'
+import type { EscalationApprover, SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
+import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool, parameterSchemaSpecToJsonSchema } from './schema.ts'
-import { TOOL_RUNTIME_SCHEDULER } from './index.ts'
+import type { ParameterSchemaSpec } from './schema.ts'
+import { TOOL_ABORTED, TOOL_RUNTIME_SCHEDULER, ToolArgsError } from './index.ts'
 import type { CodeDispatchLog, ToolDefinition, ToolExecution, ToolExecutionFailure, ToolExecutionResult, ToolRuntime, ToolRunContext } from './index.ts'
 import type {} from './types.ts'
 
@@ -102,16 +106,54 @@ const RUN_CODE_DESCRIPTION_PARAM_DESCRIPTION
     + '"Read failing test and its fixture"; "Rename config key in every cordis.yml".'
 
 /**
+ * The per-program controls `run_code` accepts. Argument validation keys off
+ * this static spec, so a control reaches `execute` whatever the mounted
+ * runtime reports; the lazy `parameters` getter advertises each one only when
+ * the runtime reports the matching descriptor.
+ */
+const RUN_CODE_CONTROLS = {
+  timeoutMs: { type: 'number', description: 'Positive elapsed-time budget in milliseconds, capped by the deployment maximum.' },
+  sandbox_permissions: { ...ESCALATION_SCHEMA_FIELDS.program.sandbox_permissions },
+  justification: { ...ESCALATION_SCHEMA_FIELDS.program.justification },
+} as const
+
+/**
+ * The controls the model may use with this runtime: `timeoutMs` only under a
+ * `timeout` descriptor, the escalation pair only under a `sandboxMode`.
+ * @param runtime - The loaded `ctx.ptcRuntime`.
+ * @returns The advertised subset of {@link RUN_CODE_CONTROLS}.
+ */
+function controlParameters(runtime: PtcRuntime): ParameterSchemaSpec {
+  return {
+    ...runtime.timeout === undefined ? {} : {
+      timeoutMs: {
+        ...RUN_CODE_CONTROLS.timeoutMs,
+        description: `Positive elapsed-time budget in milliseconds, including nested tool and approval waits. Default ${runtime.timeout.defaultMs}; capped at ${runtime.timeout.maxMs}. Zero does not disable the deadline.`,
+      },
+    },
+    ...runtime.sandboxMode === undefined ? {} : {
+      sandbox_permissions: RUN_CODE_CONTROLS.sandbox_permissions,
+      justification: RUN_CODE_CONTROLS.justification,
+    },
+  }
+}
+
+/** The escalation sentence appended to the tool description under a confining runtime. */
+function escalationGuidance(mode: PtcRuntime['sandboxMode']): string {
+  return mode === undefined ? ''
+    : ' A sandbox escalation approves this complete program and its nested tool calls for one execution only. Request wider access only after evidence of a denial. Earlier effects may already have completed: inspect them before explicitly retrying. Programs are never replayed automatically.'
+}
+
+/**
  * Resolve the {@link RunCodeFlavor} for the loaded runtime's evaluation form,
  * read at schema-emission time so the model-visible `run_code` schema always
  * matches the SDK section's instructions. The evaluation form is part of the
  * schema contract: a function-body runtime promises top-level `return`;
  * script and REPL forms do not.
- * @param peekRuntime - Reads `ctx.ptcRuntime` without throwing: `undefined` when none is mounted.
+ * @param runtime - The loaded runtime, or `undefined` when none is mounted.
  * @returns The function-body flavor when no runtime is mounted or the runtime evaluates function bodies, else the program flavor.
  */
-function resolveFlavor(peekRuntime: () => PtcRuntime | undefined): RunCodeFlavor {
-  const runtime = peekRuntime()
+function resolveFlavor(runtime: PtcRuntime | undefined): RunCodeFlavor {
   // No runtime mounted: reached by definition readers and `schemas()`, of
   // which the doc-catalog harvest is the only shipped one. None feeds a
   // model — `wireSchemas` calls `requirePtcRuntime` before projecting, so
@@ -133,6 +175,24 @@ export class CodeRunFailedError extends HarnessError {
     super(message, 'CODE_RUN_FAILED')
     this.name = 'CodeRunFailedError'
   }
+}
+
+/**
+ * The failure of a run the caller stopped, in the aborted-tool convention
+ * (`AbortError` / `ABORTED`). A runtime that retains an environment reports
+ * whether its variables survived, so its abort detail stays in the message.
+ * @param detail - The runtime's abort message.
+ * @param truncated - Whether captured output was cut to fit the request budget.
+ * @param retainsState - Whether the runtime keeps an environment across runs.
+ * @returns the error the registry reports as an aborted tool call.
+ */
+function abortedFailure(detail: string, truncated: boolean, retainsState: boolean): HarnessError {
+  const error = new HarnessError(
+    (retainsState ? `tool call aborted: ${detail}` : 'tool call aborted') + (truncated ? '\nOutput was truncated.' : ''),
+    TOOL_ABORTED,
+  )
+  error.name = 'AbortError'
+  return error
 }
 
 /**
@@ -220,6 +280,17 @@ export interface RunCodeBridgeOptions {
    * the runtime's language is checked by {@link assertTypescriptRuntime}.
    */
   peekRuntime: () => PtcRuntime | undefined
+  /**
+   * Resolves `ctx.sandboxPolicy` or throws the loud misconfiguration error:
+   * a confining runtime's effective mode, approved grants and nested-call
+   * inheritance all route through the policy owner.
+   */
+  requireSandboxPolicy: () => SandboxPolicyService
+  /**
+   * Reads `ctx.approval` without throwing: `undefined` when no approval
+   * service is composed, in which case a widening request fails closed.
+   */
+  peekApproval: () => EscalationApprover<Agent, CallId> | undefined
   /** The run's overlap cap for parallel-classified sub-calls (the registry passes its validated `maxParallelSubCalls`). */
   maxParallel: number
   /** Runs the contained `tools/code-dispatch-log` waterfall over one settled sub-dispatch (the registry's private invoker). */
@@ -295,8 +366,8 @@ function stateResetMessage(agent: Agent, name: string): UserMessage {
 
 /**
  * Build the `run_code` {@link ToolDefinition}: required `code` and
- * `description` parameters, executed through the dispatch bridge described
- * above. The
+ * `description` parameters plus the per-program controls the mounted runtime
+ * supports, executed through the dispatch bridge described above. The
  * registry reserves it as presentation infrastructure under non-native modes,
  * outside the filterable global/scoped capability layers.
  * @param registry - the owning registry (sub-calls go through its `execute`,
@@ -305,7 +376,7 @@ function stateResetMessage(agent: Agent, name: string): UserMessage {
  * @returns the registry-ready definition.
  */
 export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeOptions): ToolDefinition {
-  const { requireRuntime, peekRuntime, maxParallel, shapeDispatchLog } = options
+  const { requireRuntime, peekRuntime, requireSandboxPolicy, peekApproval, maxParallel, shapeDispatchLog } = options
 
   type ImageRef = Extract<ContentBlock, { type: 'image' }>['attachment']
   /** Per-run interleaved output retained for the completion-time content projection. */
@@ -327,7 +398,9 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
     // loaded runtime's flavor at schema-emission time so the schema the MODEL
     // sees matches the SDK section's instructions. Argument VALIDATION still
     // keys off this static spec (defineTool closes over it), which is
-    // form-independent (one required string `code`).
+    // form-independent (one required string `code`) and accepts every
+    // control, advertised or not, so `execute` can reject an unsupported one
+    // by name.
     description: TYPESCRIPT_FUNCTION_FLAVOR.description,
     parameters: {
       code: { type: 'string', required: true, description: TYPESCRIPT_FUNCTION_FLAVOR.codeDescription },
@@ -336,6 +409,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
         required: true,
         description: RUN_CODE_DESCRIPTION_PARAM_DESCRIPTION,
       },
+      ...RUN_CODE_CONTROLS,
     },
     output: {
       schema: {
@@ -353,6 +427,45 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
         throw new Error('invalid description: expected a non-empty string')
       }
       const runtime = requireRuntime()
+      // The schema omits a control without its runtime descriptor; reject it
+      // before any pairing check, approval, or program runs.
+      if (runtime.sandboxMode === undefined && (args.sandbox_permissions !== undefined || args.justification !== undefined)) {
+        throw new ToolArgsError(['sandbox_permissions and justification are not available for this PTC runtime'])
+      }
+      validateEscalationArgs(args.sandbox_permissions, args.justification)
+      if (args.timeoutMs !== undefined && runtime.timeout === undefined) {
+        throw new ToolArgsError(['timeoutMs is not available for this PTC runtime'])
+      }
+      if (args.timeoutMs !== undefined && (!Number.isFinite(args.timeoutMs) || args.timeoutMs <= 0)) {
+        throw new ToolArgsError(['invalid timeoutMs: expected a positive finite number'])
+      }
+      // The policy this program runs under: the calling session's standing
+      // policy under a confining runtime, widened to the approved mode when
+      // the model asked. The resolver caps an approved grant at any active
+      // instance limit, so a grant cut back to the standing mode is no
+      // escalation.
+      let policy: SandboxExecutionPolicy | undefined
+      let releaseExecutionMode: (() => void) | undefined
+      const sandboxPolicy = runtime.sandboxMode === undefined ? undefined : requireSandboxPolicy()
+      if (sandboxPolicy !== undefined) {
+        const session = exec.agent === undefined ? {} : { session: exec.agent.session }
+        const standing = sandboxPolicy.resolve(session)
+        policy = args.sandbox_permissions !== undefined && args.justification !== undefined
+          ? sandboxPolicy.resolve({
+            ...session,
+            mode: await approveEscalation(
+              { requestedMode: args.sandbox_permissions, justification: args.justification, effectiveMode: standing.mode, subject: 'program' },
+              { approver: peekApproval(), agent: exec.agent, callId: exec.callId, toolName: RUN_CODE_NAME, signal: exec.signal },
+            ),
+          })
+          : standing
+        if (policy.mode !== standing.mode) {
+          // Nested `tools.*` calls resolve this mode through the parent token
+          // until the run settles; the session's standing mode never changes.
+          releaseExecutionMode = sandboxPolicy.registerExecutionMode(exec.token, policy.mode)
+        }
+      }
+      const escalated = releaseExecutionMode !== undefined
 
       // The run-scoped abort: follows the outer signal in, and fires when the
       // run settles for ANY reason, so an in-flight sub-dispatch is aborted
@@ -648,7 +761,9 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
       try {
         let result: PtcRunResult
         try {
-          if (runtime.retainsState && exec.agent !== undefined) {
+          // An escalated program runs in a separate temporary environment: it
+          // neither reads nor writes the retained one's variables.
+          if (runtime.retainsState && exec.agent !== undefined && !escalated) {
             const agent = exec.agent
             const state = retainedProgram(agent, RUN_CODE_NAME, false)
             // Cordis can wrap service returns repeatedly; cleanup belongs to the original provider.
@@ -666,20 +781,26 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
           result = await runtime.run(runtime.resolve({
             program: args.code,
             discardCompletion: true,
-            ...(runtime.retainsState && exec.agent !== undefined ? { stateOwner: exec.agent } : {}),
+            ...(runtime.retainsState && exec.agent !== undefined && !escalated ? { stateOwner: exec.agent } : {}),
             bindings: [{
               global: 'tools',
               functions,
               errorClass: { name: 'ToolCallError', memberNameProperty: 'toolName' },
             }],
             signal: runController.signal,
+            ...policy !== undefined ? { sandboxPolicy: policy } : {},
+            ...args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {},
           }))
         } finally {
           // Abort sub-dispatches and drain every in-flight dispatch before
           // closing the turn (queued-unstarted ones are abandoned unlogged).
           // Binding failures remain observable through their individual promises.
           runController.abort('run_code settled')
-          await drainDispatches()
+          try {
+            await drainDispatches()
+          } finally {
+            releaseExecutionMode?.()
+          }
         }
 
         const logs = result.output.flatMap(block => block.type === 'text' ? [block.text] : [])
@@ -687,7 +808,9 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
         if (result.error) {
           const logsText = logs.length > 0 && !hasImages ? `\nCaptured output:\n${logs.join('')}` : ''
           const truncatedText = result.outputTruncated === true ? `\n${TRUNCATION_NOTICE}` : ''
-          const failure = new CodeRunFailedError(`code run failed (${result.error.kind}): ${result.error.message}${logsText}${truncatedText}`)
+          const failure = result.error.kind === 'abort' && exec.signal.aborted
+            ? abortedFailure(result.error.message, result.outputTruncated === true, runtime.retainsState)
+            : new CodeRunFailedError(`code run failed (${result.error.kind}): ${result.error.message}${logsText}${truncatedText}`)
           if (hasImages) inspections.set(exec, {
             failure: { error: { message: failure.message, info: { name: failure.name, code: failure.code } }, content: [{ type: 'text', text: `Error: ${failure.message}` }] },
             output: result.output,
@@ -733,16 +856,24 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
   // is the least invasive point that still emits the loaded runtime's form.
   Object.defineProperty(definition, 'description', {
     enumerable: true,
-    get: () => resolveFlavor(peekRuntime).description,
+    get: () => {
+      const runtime = peekRuntime()
+      return resolveFlavor(runtime).description + escalationGuidance(runtime?.sandboxMode)
+    },
   })
   Object.defineProperty(definition, 'parameters', {
     enumerable: true,
     // Recompile through the same spec→schema projection defineTool used, so
-    // the emitted schema always matches the validated specification.
-    get: () => parameterSchemaSpecToJsonSchema({
-      code: { type: 'string', required: true, description: resolveFlavor(peekRuntime).codeDescription },
-      description: { type: 'string', required: true, description: RUN_CODE_DESCRIPTION_PARAM_DESCRIPTION },
-    }) as unknown as Record<string, unknown>,
+    // the emitted schema always matches the validated specification. Without a
+    // mounted runtime no control is advertised (the doc-catalog harvest).
+    get: () => {
+      const runtime = peekRuntime()
+      return parameterSchemaSpecToJsonSchema({
+        code: { type: 'string', required: true, description: resolveFlavor(runtime).codeDescription },
+        description: { type: 'string', required: true, description: RUN_CODE_DESCRIPTION_PARAM_DESCRIPTION },
+        ...runtime === undefined ? {} : controlParameters(runtime),
+      })
+    },
   })
   return definition
 }

@@ -9,7 +9,12 @@ import { PtcInspectableValue, PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import type { PtcProgramFormat, PtcRunRequest, PtcRunResult, PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
-import ToolRuntime, { CodeRunFailedError, RUN_CODE_NAME, TOOL_ABORTED_BEFORE_DISPATCH, defineContentToolFixture, defineTool } from '@deepseek-ai/dsh-tools'
+import { ESCALATION_SCHEMA_FIELDS } from '@deepseek-ai/dsh-sandbox'
+import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
+import { SandboxPolicyService, setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
+import ApprovalService from '@deepseek-ai/dsh-user-approval'
+import type { ApprovalOutcome, ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
+import ToolRuntime, { CodeRunFailedError, RUN_CODE_NAME, TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH, defineContentToolFixture, defineTool } from '@deepseek-ai/dsh-tools'
 import type { Config, JsonSchemaNode, PostToolDecision, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { agentEvents } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -1237,8 +1242,7 @@ describe('the run_code dispatch bridge', () => {
       return { output: [], error: { kind: 'abort', message: 'user-cancel' } }
     }
     const result = await runCode(ctx, 'program', { signal: controller.signal })
-    expect(result.isError).toBe(true)
-    expect((result.content[0] as { text: string }).text).toContain('code run failed (abort)')
+    expect(result).toMatchObject({ isError: true, error: { message: 'tool call aborted', info: { name: 'AbortError', code: TOOL_ABORTED } } })
     expect(seen).toEqual(['first'])
     expect(sawAbort).toBe(true)
   })
@@ -2253,5 +2257,361 @@ describe('run_code SDK text per evaluation form', () => {
     expect(script).toContain('Show selected values and images with \`inspect(...values)\`')
     expect(script).not.toContain('ONLY what you print or return')
     expect(renderToolsSdk([])).toBe(body)
+  })
+})
+
+/** A runtime whose descriptors advertise the per-program controls: file confinement and a numeric deadline. */
+class ControlledRuntime extends FakeRuntime {
+  override get sandboxMode(): SandboxMode | undefined { return 'read-only' }
+  override get timeout(): { defaultMs: number; maxMs: number } { return { defaultMs: 120_000, maxMs: 600_000 } }
+}
+
+/** A runtime that accepts a deadline but does not confine. */
+class TimedRuntime extends FakeRuntime {
+  override get timeout(): { defaultMs: number; maxMs: number } { return { defaultMs: 120_000, maxMs: 600_000 } }
+}
+
+describe('per-program execution controls', () => {
+  const ESCALATE = { sandbox_permissions: 'danger-full-access', justification: 'Write generated sources' }
+  const controls = (sandbox_permissions: string, justification: string) => ({ sandbox_permissions, justification })
+
+  /** A composition with the policy owner; the approval service and the runtime class are the knobs. */
+  async function controlledSetup(options: { approval?: boolean; policy?: boolean; runtime?: typeof FakeRuntime } = {}) {
+    const ctx = new Context()
+    onTestFinished(async () => { await ctx.fiber.dispose() })
+    await ctx.plugin(SystemPrompt, {})
+    await ctx.plugin(ToolRuntime, { mode: 'code' })
+    if (options.policy !== false) await ctx.plugin(SandboxPolicyService, { mode: 'read-only' })
+    if (options.approval === true) await ctx.plugin(ApprovalService)
+    await ctx.plugin(options.runtime ?? ControlledRuntime)
+    return { ctx, runtime: ctx.ptcRuntime as FakeRuntime }
+  }
+
+  /** A live agent: a real session with an open turn (the approval audit pair is turn-enclosed) and an effect-recording scope context. */
+  function liveAgent(name: string): { agent: Agent; releases: (() => void)[] } {
+    const releases: (() => void)[] = []
+    const id = SessionId(name)
+    const session = Session.create(id)
+    session.append('turn/start', { turn: 1 })
+    const agent = { id, session } as Agent
+    ;(agent as unknown as { ctx: { effect: CallableFunction; on: CallableFunction } }).ctx = {
+      effect: (execute: () => () => void) => { releases.push(execute()); return () => {} },
+      on: () => () => {},
+    }
+    return { agent, releases }
+  }
+
+  /** Dispatch run_code with per-program controls through the registry pipeline, as the loop would. */
+  function execute(
+    ctx: Context, controls: Record<string, unknown>, options: { agent?: Agent; signal?: AbortSignal } = {},
+  ): Promise<ToolExecutionResult> {
+    return ctx.tools.execute({
+      signal: options.signal ?? testToolSignal,
+      callId: CallId('controls'),
+      name: RUN_CODE_NAME,
+      arguments: { code: 'program', description: 'Test execution controls', ...controls },
+      ...options.agent ? { agent: options.agent } : {},
+    })
+  }
+
+  const text = (result: ToolExecutionResult): string => result.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
+
+  /** Register a tool reporting, as its value, the policy mode one nested call resolves. */
+  function registerProbe(ctx: Context, observed: { parent: symbol | undefined; mode: SandboxMode }[]): void {
+    ctx.tools.register(defineTool({
+      name: 'probe',
+      description: 'Report the policy one nested call resolves.',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute(_args, exec) {
+        const parent = exec.parent
+        const mode = ctx.sandboxPolicy.resolve({ ...exec.agent ? { session: exec.agent.session } : {}, ...parent ? { parent } : {} }).mode
+        observed.push({ parent, mode })
+        return Promise.resolve(mode)
+      },
+    }))
+  }
+
+  it('advertises each control only when the runtime reports its descriptor, with the escalation guidance in the description', async () => {
+    const { ctx } = await controlledSetup()
+    const schema = (await ctx.systemPrompt.assemble()).tools.find(tool => tool.name === RUN_CODE_NAME)!
+    const properties = schema.parameters.properties as Record<string, { description?: string; enum?: string[] }>
+    expect(properties['timeoutMs']?.description).toBe(
+      'Positive elapsed-time budget in milliseconds, including nested tool and approval waits. Default 120000; capped at 600000. '
+      + 'Zero does not disable the deadline.',
+    )
+    expect(properties['sandbox_permissions']).toEqual(ESCALATION_SCHEMA_FIELDS.program.sandbox_permissions)
+    expect(properties['justification']).toEqual(ESCALATION_SCHEMA_FIELDS.program.justification)
+    expect(schema.description).toContain('A sandbox escalation approves this complete program and its nested tool calls for one execution only')
+
+    const timed = await controlledSetup({ runtime: TimedRuntime })
+    const timedSchema = (await timed.ctx.systemPrompt.assemble()).tools.find(tool => tool.name === RUN_CODE_NAME)!
+    const timedProperties = timedSchema.parameters.properties as Record<string, unknown>
+    expect(Object.keys(timedProperties)).toEqual(['code', 'description', 'timeoutMs'])
+    expect(timed.runtime.lastRequest).toBeUndefined()
+
+    const plain = await controlledSetup({ runtime: FakeRuntime })
+    const unsupported = (await plain.ctx.systemPrompt.assemble()).tools.find(tool => tool.name === RUN_CODE_NAME)!
+    expect(Object.keys(unsupported.parameters.properties as Record<string, unknown>)).toEqual(['code', 'description'])
+    expect(unsupported.description).not.toContain('sandbox escalation')
+  })
+
+  it.each([0, -1, '1000', null])('rejects invalid timeout %j before the runtime runs', async (timeoutMs) => {
+    const { ctx, runtime } = await controlledSetup()
+    const result = await execute(ctx, { timeoutMs })
+    expect(result.isError).toBe(true)
+    expect(result.error?.info).toEqual({ name: 'ToolArgsError', code: 'INVALID_ARGS' })
+    expect(runtime.lastRequest).toBeUndefined()
+  })
+
+  it.each([Number.NaN, Number.POSITIVE_INFINITY])('rejects non-finite timeout %s before the runtime runs', async (timeoutMs) => {
+    const { ctx, runtime } = await controlledSetup()
+    const result = await execute(ctx, { timeoutMs })
+    expect(result.isError).toBe(true)
+    // Not representable in a model's JSON; a direct caller's non-finite value fails the lossless-JSON materialization.
+    expect(text(result)).toBe('Error: tool execution arguments must be losslessly JSON-serializable')
+    expect(runtime.lastRequest).toBeUndefined()
+  })
+
+  it('rejects a timeout under a runtime without a deadline descriptor, and the escalation fields under an unconfined runtime', async () => {
+    const { ctx, runtime } = await controlledSetup({ runtime: FakeRuntime })
+    const timeout = await execute(ctx, { timeoutMs: 5 })
+    expect(text(timeout)).toContain('invalid arguments: timeoutMs is not available for this PTC runtime')
+    expect(timeout.error?.info).toEqual({ name: 'ToolArgsError', code: 'INVALID_ARGS' })
+    for (const fields of [ESCALATE, { sandbox_permissions: 'workspace-write' }, { justification: 'Need writes' }]) {
+      const result = await execute(ctx, fields)
+      expect(text(result)).toContain('invalid arguments: sandbox_permissions and justification are not available for this PTC runtime')
+      expect(result.error?.info).toEqual({ name: 'ToolArgsError', code: 'INVALID_ARGS' })
+    }
+    expect(runtime.lastRequest).toBeUndefined()
+  })
+
+  it.each([
+    [{ sandbox_permissions: 'workspace-write' }, 'invalid escalation: sandbox_permissions requires a justification'],
+    [controls('workspace-write', ' '), 'invalid justification: expected a non-empty sentence'],
+    [controls('read-only', 'No widening'), 'invalid arguments'],
+  ] as const)('rejects an unpaired, blank, or non-widening escalation before asking: %j', async (fields, message) => {
+    const { ctx, runtime } = await controlledSetup({ approval: true })
+    const { agent } = liveAgent('malformed')
+    const ask = vi.fn(() => Promise.resolve<ApprovalOutcome>('allowed-once'))
+    ctx.on('approval/request', ask)
+    const result = await execute(ctx, fields, { agent })
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain(message)
+    expect(ask).not.toHaveBeenCalled()
+    expect(runtime.lastRequest).toBeUndefined()
+  })
+
+  it('ignores a reason without a requested mode: the program runs without asking', async () => {
+    const { ctx, runtime } = await controlledSetup({ approval: true })
+    const { agent } = liveAgent('orphan-reason')
+    const ask = vi.fn(() => Promise.resolve<ApprovalOutcome>('allowed-once'))
+    ctx.on('approval/request', ask)
+    expect((await execute(ctx, { justification: 'Need writes' }, { agent })).isError).toBe(false)
+    expect(runtime.lastRequest?.sandboxPolicy?.mode).toBe('read-only')
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+  it('forwards an explicit timeout to the runtime resolver uncapped', async () => {
+    const { ctx, runtime } = await controlledSetup()
+    const resolve = vi.spyOn(runtime, 'resolve')
+    expect((await execute(ctx, { timeoutMs: 900_000 })).isError).toBe(false)
+    expect(resolve.mock.calls[0]?.[0].timeoutMs).toBe(900_000)
+  })
+
+  it('runs the program under the calling session\'s standing policy, and the deployment policy without an agent', async () => {
+    const { ctx, runtime } = await controlledSetup()
+    const resolve = vi.spyOn(runtime, 'resolve')
+    const { agent } = liveAgent('standing')
+    setSandboxMode(agent.session, 'workspace-write')
+    expect((await execute(ctx, {}, { agent })).isError).toBe(false)
+    expect(resolve.mock.calls[0]?.[0]).toMatchObject({ sandboxPolicy: { mode: 'workspace-write', sessionId: 'standing' } })
+    expect(resolve.mock.calls[0]?.[0]).not.toHaveProperty('timeoutMs')
+    expect((await execute(ctx, {})).isError).toBe(false)
+    expect(resolve.mock.calls[1]?.[0]?.sandboxPolicy).toEqual(ctx.sandboxPolicy.resolve())
+  })
+
+  it('an approved escalation runs without a state owner under the wider policy, and its nested calls resolve that mode until the run settles', async () => {
+    const { ctx, runtime } = await controlledSetup({ approval: true })
+    vi.spyOn(runtime, 'retainsState', 'get').mockReturnValue(true)
+    const { agent, releases } = liveAgent('escalated')
+    const asked: { toolName: string; callId: string; reason: string }[] = []
+    ctx.on('approval/request', (request: ApprovalRequest) => {
+      const { toolName, callId, reason } = request
+      asked.push({ toolName, callId: callId ?? '', reason: reason ?? '' })
+      return Promise.resolve<ApprovalOutcome>('allowed-once')
+    })
+    const observed: { parent: symbol | undefined; mode: SandboxMode }[] = []
+    registerProbe(ctx, observed)
+    runtime.behavior = async (request) => {
+      expect(request.stateOwner).toBeUndefined()
+      expect(request.sandboxPolicy?.mode).toBe('danger-full-access')
+      const mode = await request.bindings[0]!.functions.probe!({})
+      if (typeof mode !== 'string') throw new Error('the probe must report the nested mode as text')
+      return { output: [{ type: 'text', text: mode }] }
+    }
+
+    const result = await execute(ctx, ESCALATE, { agent })
+
+    expect(result).toMatchObject({ isError: false, value: { logs: ['danger-full-access'] } })
+    expect(observed.map(entry => entry.mode)).toEqual(['danger-full-access'])
+    expect(typeof observed[0]?.parent).toBe('symbol')
+    expect(asked).toEqual([{ toolName: RUN_CODE_NAME, callId: 'controls', reason: 'escalate sandbox to danger-full-access: Write generated sources' }])
+    // No retained environment was registered for the escalated run, and the grant ended with it.
+    expect(releases).toEqual([])
+    expect(ctx.sandboxPolicy.resolve({ session: agent.session, ...observed[0]!.parent === undefined ? {} : { parent: observed[0]!.parent } }).mode).toBe('read-only')
+    expect(ctx.sandboxPolicy.overrideOf(agent.session)).toBeUndefined()
+  })
+
+  it('releases the execution mode when the run fails after a nested dispatch', async () => {
+    const { ctx, runtime } = await controlledSetup({ approval: true })
+    const { agent } = liveAgent('failed-escalation')
+    ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>('allowed-once'))
+    const observed: { parent: symbol | undefined; mode: SandboxMode }[] = []
+    registerProbe(ctx, observed)
+    runtime.behavior = async (request) => {
+      await request.bindings[0]!.functions.probe!({})
+      throw new Error('backend exploded')
+    }
+
+    const result = await execute(ctx, controls('workspace-write', 'Write generated sources'), { agent })
+
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('backend exploded')
+    expect(observed[0]?.mode).toBe('workspace-write')
+    expect(ctx.sandboxPolicy.resolve({ session: agent.session, ...observed[0]!.parent === undefined ? {} : { parent: observed[0]!.parent } }).mode).toBe('read-only')
+  })
+
+  it('reuses the retained owner without asking when sandbox_permissions repeats the standing mode', async () => {
+    const { ctx, runtime } = await controlledSetup({ approval: true })
+    vi.spyOn(runtime, 'retainsState', 'get').mockReturnValue(true)
+    const { agent } = liveAgent('same-mode')
+    setSandboxMode(agent.session, 'workspace-write')
+    const ask = vi.fn(() => Promise.resolve<ApprovalOutcome>('allowed-once'))
+    ctx.on('approval/request', ask)
+
+    expect((await execute(ctx, controls('workspace-write', 'Use the current mode'), { agent })).isError).toBe(false)
+
+    expect(runtime.lastRequest).toMatchObject({ stateOwner: agent, sandboxPolicy: { mode: 'workspace-write' } })
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['rejected', 'the user rejected escalating this program to "workspace-write"'],
+    ['cancelled', 'approval for escalating to "workspace-write" was cancelled'],
+    ['unavailable', 'sandbox escalation to "workspace-write" was blocked by the system'],
+  ] as const)('does not run the program after the approval returns %s', async (outcome, message) => {
+    const { ctx, runtime } = await controlledSetup({ approval: true })
+    const { agent } = liveAgent('denied')
+    ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>(outcome))
+
+    const result = await execute(ctx, controls('workspace-write', 'Write generated sources'), { agent })
+
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain(message)
+    expect(runtime.lastRequest).toBeUndefined()
+    expect(agent.session.latestEvent(['approval/decided'])).toMatchObject({ type: 'approval/decided', data: { outcome } })
+  })
+
+  it('fails closed when no approval service is composed or the call has no agent', async () => {
+    const bare = await controlledSetup()
+    const { agent } = liveAgent('no-approval')
+    const unserved = await execute(bare.ctx, ESCALATE, { agent })
+    expect(text(unserved)).toContain('no approval service is composed')
+    expect(bare.runtime.lastRequest).toBeUndefined()
+
+    const { ctx, runtime } = await controlledSetup({ approval: true })
+    const agentless = await execute(ctx, ESCALATE)
+    expect(text(agentless)).toContain('no agent to route it through')
+    expect(runtime.lastRequest).toBeUndefined()
+  })
+
+  it('cancels an outstanding approval with the caller and does not run the program', async () => {
+    const { ctx, runtime } = await controlledSetup({ approval: true })
+    const { agent } = liveAgent('cancelled')
+    const asked = Promise.withResolvers<undefined>()
+    const controller = new AbortController()
+    ctx.on('approval/request', () => { asked.resolve(undefined); return new Promise<ApprovalOutcome>(() => {}) })
+
+    const pending = execute(ctx, ESCALATE, { agent, signal: controller.signal })
+    await asked.promise
+    controller.abort('user-cancel')
+    const result = await pending
+
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('approval for escalating to "danger-full-access" was cancelled')
+    expect(runtime.lastRequest).toBeUndefined()
+    expect(agent.session.latestEvent(['approval/decided'])).toMatchObject({ data: { outcome: 'cancelled' } })
+  })
+
+  it('caps an approved grant at the instance limit, so the program keeps its retained owner', async () => {
+    const { ctx, runtime } = await controlledSetup({ approval: true })
+    vi.spyOn(runtime, 'retainsState', 'get').mockReturnValue(true)
+    const { agent } = liveAgent('limited')
+    setSandboxMode(agent.session, 'workspace-write')
+    ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>('allowed-once'))
+    const writes = ctx.sandboxPolicy.limitWrites()
+
+    expect((await execute(ctx, ESCALATE, { agent })).isError).toBe(false)
+
+    expect(runtime.lastRequest).toMatchObject({ stateOwner: agent, sandboxPolicy: { mode: 'workspace-write' } })
+    writes()
+  })
+
+  it('refuses a confining runtime when the composition has no sandbox-policy owner', async () => {
+    const { ctx, runtime } = await controlledSetup({ policy: false })
+
+    const result = await execute(ctx, {})
+
+    expect(text(result)).toContain('dsh-tools: confined PTC runtime requires sandboxPolicy')
+    expect(result.error?.info).toMatchObject({ name: 'ToolContextUnavailableError' })
+    expect(runtime.lastRequest).toBeUndefined()
+  })
+
+  it('omits the escalation pair from inner SDK schemas only while the runtime confines', async () => {
+    const confining = await controlledSetup()
+    const plain = await controlledSetup({ runtime: FakeRuntime })
+    for (const { ctx } of [confining, plain]) {
+      ctx.tools.register(defineTool({
+        name: 'bash',
+        description: 'Run a shell command.',
+        parameters: {
+          command: { type: 'string', required: true },
+          sandbox_permissions: { type: 'string', enum: ['workspace-write', 'danger-full-access'], description: 'Omit for ordinary calls.' },
+          justification: { type: 'string', description: 'Omit unless sandbox_permissions is present.' },
+        },
+        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+        execute: () => Promise.resolve('ok'),
+      }))
+    }
+    const sdk = (ctx: Context) => ctx.systemPrompt.assemble().then(a => a.sections.find(section => section.name === 'tools:sdk')?.text ?? '')
+    const confined = await sdk(confining.ctx)
+    expect(confined).toContain('bash: {')
+    expect(confined).toContain('command: string;')
+    expect(confined).not.toContain('sandbox_permissions')
+    expect(confined).not.toContain('justification')
+    const unconfined = await sdk(plain.ctx)
+    expect(unconfined).toContain('sandbox_permissions?: "workspace-write" | "danger-full-access";')
+    expect(unconfined).toContain('justification?: string;')
+  })
+
+  it('reports a user stop as an aborted tool call, and keeps the runtime\'s abort detail only when state is retained', async () => {
+    const { ctx, runtime } = await setup({ mode: 'code' })
+    const stopped = new AbortController()
+    runtime.behavior = async () => { stopped.abort('user-cancel'); return { output: [], error: { kind: 'abort', message: 'user-cancel' } } }
+    expect(await runCode(ctx, 'program', { signal: stopped.signal }))
+      .toMatchObject({ isError: true, error: { message: 'tool call aborted', info: { name: 'AbortError', code: TOOL_ABORTED } } })
+
+    // An abort the caller did not request (a policy change, the runtime's own stop) stays a program failure.
+    runtime.behavior = () => Promise.resolve({ output: [], error: { kind: 'abort', message: 'sandbox mode changed' } })
+    const unrequested = await runCode(ctx, 'program')
+    expect(unrequested).toMatchObject({ isError: true, error: { info: { name: 'CodeRunFailedError', code: 'CODE_RUN_FAILED' } } })
+    expect(text(unrequested)).toContain('code run failed (abort): sandbox mode changed')
+
+    vi.spyOn(runtime, 'retainsState', 'get').mockReturnValue(true)
+    const retained = new AbortController()
+    runtime.behavior = async () => { retained.abort('user-cancel'); return { output: [], outputTruncated: true, error: { kind: 'abort', message: 'variables cleared' } } }
+    expect(await runCode(ctx, 'program', { signal: retained.signal }))
+      .toMatchObject({ isError: true, error: { message: 'tool call aborted: variables cleared\nOutput was truncated.', info: { name: 'AbortError', code: TOOL_ABORTED } } })
   })
 })

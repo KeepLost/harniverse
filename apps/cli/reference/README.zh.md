@@ -27,7 +27,7 @@
 | Profile | 参数 |
 |---|---|
 | `web` | `--host`、`--port`、可重复的 `--trusted-host`、`--dangerously-skip-authentication` |
-| `headless` | 任务参数或 stdin（`-`）、`--json`、`--progress`、`--session-id <id>` |
+| `headless` | 任务参数或 stdin（`-`）、`--json`、`--progress`、`--session-id <id>`、`--model <id>`、`--permission <mode>`、`--timeout <duration>`；`sessions`、`models` |
 | `chat` | `run`（默认）、`init`、`status [--origin <url>]`、`bindings`、`rotate-key` |
 | `network` | `status`（默认）、`create [--control-origin <url>] [--host <account>=<key>]...`、`topology`、`hand-over <networkId> <rootId> <rootKey> [--ttl-ms <n>]`、`resolve`、`follow`、`endpoint register <endpointId> [--instance <nodeId>]`、`endpoint release <endpointId> --reason <text>` |
 
@@ -35,7 +35,7 @@
 
 `dsh network` 维护本 home 的实例网络：每个操作在 stdout 上只打印一个 JSON 文档并以 `0` 退出；权威拒绝时以 `2` 退出，并在 stderr 上输出权威的 `{ "reason", "detail" }`；其他情况以 `1` 退出并输出一行 `dsh network: <message>`（参见 [dsh-network-app](../../../packages/bundle/network-app/README.md)）。
 
-[一次性运行器](../../../packages/bundle/headless/README.md)独占私有 home。默认 `~/.dsh` 可在首次使用时创建；显式指定的 `DSH_HOME` 必须存在。启动器在加载 headless 环境前检查当前所有权和控制权。运行器新建会话或在原目录恢复兼容的 `--session-id`，在 flush 后打印最终回答（`completed` 退出 0，否则退出 1）。使用 `--json` 时应同时要求退出码 0 和已完成的 `final`。`--progress` 将执行阶段写入 stderr。随附 profile 不打开监听端口。
+[一次性运行器](../../../packages/bundle/headless/README.md)独占私有 home。默认 `~/.dsh` 可在首次使用时创建；显式指定的 `DSH_HOME` 必须存在。启动器在加载 headless 环境前检查当前所有权和控制权。运行器新建会话或在原目录恢复兼容的 `--session-id`，在 flush 后打印最终回答（`completed` 退出 0，否则退出 1）。使用 `--json` 时应同时要求退出码 0 和已完成的 `final`。`--progress` 将执行阶段写入 stderr。`--model` 选定一个被允许的模型，`--permission` 只收紧会话的文件策略，`--timeout` 取消超过时长的运行；三者都不会被保存。`dsh --profile headless sessions` 与 `dsh --profile headless models` 不接受选项，在同一独占租约下输出一个 JSON 文档并退出 0。随附 profile 不打开监听端口。
 
 可在不启动的情况下检查组合出的配置树：
 

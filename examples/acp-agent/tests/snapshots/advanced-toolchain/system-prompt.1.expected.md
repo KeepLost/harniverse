@@ -161,10 +161,6 @@ interface ToolArgsMap {
     workdir?: string;
     /** Run in the background and return a job id immediately (collect with job_output, stop with job_kill). No timeout applies. */
     run_in_background?: boolean;
-    /** Omit for ordinary calls. Set only when retrying the exact same command after a sandbox denial, using the narrowest strictly wider mode; never send the current or a narrower mode. */
-    sandbox_permissions?: "workspace-write" | "danger-full-access";
-    /** Omit unless sandbox_permissions is present. Then provide one non-empty sentence explaining why this exact retry needs wider access; never send an empty string. */
-    justification?: string;
   } & Record<string, JsonValue>;
   /** Define an immutable Cordis Package. For a new Plugin, use kind:"new" and provide only a semantic prefix of 3–6 lowercase English letters; the Host returns the final pluginId and packageId. To modify an existing Plugin, use kind:"existing" with its exact pluginId to append a Package without overwriting older versions. Provide at least one of code.host and code.client. Each value is a plain JavaScript function body that returns a Cordis Plugin; no TypeScript, JSX, or import transformation occurs. Query Inspect before depending on a Service, Event, Builtin, Slot, or token. Define only validates parameters and syntax and records source: it does not request approval, execute apply, or change currentPackageId. On success, call cordis_run with the returned IDs. */
   cordis_define: {
@@ -244,10 +240,6 @@ interface ToolArgsMap {
     new_string: string;
     /** Replace all matches. Defaults to false; when false, old_string must appear exactly once. */
     replace_all?: boolean;
-    /** Omit for ordinary operations. Set only when retrying the exact same operation after a sandbox denial, using the narrowest strictly wider mode; never send the current or a narrower mode. */
-    sandbox_permissions?: "workspace-write" | "danger-full-access";
-    /** Omit unless sandbox_permissions is present. Then provide one non-empty sentence explaining why this exact retry needs wider access; never send an empty string. */
-    justification?: string;
   } & Record<string, JsonValue>;
   /** Read the current same-session goal, including its exact id/revision, objective, phase, completed continuation rounds, round limit, blocker reason when present, and whether another continuation is armed. Call this before updating a goal. */
   get_goal: Record<string, JsonValue>;
@@ -455,10 +447,6 @@ interface ToolArgsMap {
     file_path: string;
     /** Full text content to write. New files are UTF-8; a read legacy file is written back in its original encoding. */
     content: string;
-    /** Omit for ordinary operations. Set only when retrying the exact same operation after a sandbox denial, using the narrowest strictly wider mode; never send the current or a narrower mode. */
-    sandbox_permissions?: "workspace-write" | "danger-full-access";
-    /** Omit unless sandbox_permissions is present. Then provide one non-empty sentence explaining why this exact retry needs wider access; never send an empty string. */
-    justification?: string;
   } & Record<string, JsonValue>;
 }
 

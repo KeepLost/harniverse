@@ -9,6 +9,7 @@ import { ShellExecutor } from '@deepseek-ai/dsh-shell'
 import type { ShellExecRequest, ShellExecSpec, ShellProcess, ShellProcessRead, ShellRunResult } from '@deepseek-ai/dsh-shell'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH } from '@deepseek-ai/dsh-tools'
+import type { ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
@@ -1249,6 +1250,30 @@ describe('sandbox escalation through the generic task producer', () => {
     })
     expect((result.value as { sandbox: object }).sandbox).not.toHaveProperty('enforcement')
     expect((result.value as { sandbox: object }).sandbox).not.toHaveProperty('runnerFailed')
+  })
+
+  it('resolves a nested call under its enclosing execution\'s approved mode without asking again', async () => {
+    const { ctx, bash } = await setupSandboxed(true)
+    const prompted = vi.fn()
+    ctx.on('approval/request', () => { prompted(); return Promise.resolve<ApprovalOutcome>('allowed-once') })
+    const agent = sandboxAgent('read-only', ctx)
+    const parent = Symbol('run_code') as ToolExecutionToken
+    const release = ctx.sandboxPolicy.registerExecutionMode(parent, 'danger-full-access')
+    // The session stands at read-only; the enclosing grant outranks it, and a nested request for that same mode is redundant.
+    const nested = await ctx.tools.execute({
+      signal: testToolSignal, callId: CallId('nested'), name: 'bash',
+      arguments: { ...escalate, sandbox_permissions: 'danger-full-access' }, agent, parent,
+    })
+    expect(nested.isError, text(nested)).toBe(false)
+    expect(bash.modes).toEqual(['danger-full-access'])
+    expect(prompted).not.toHaveBeenCalled()
+    release()
+    const released = await ctx.tools.execute({
+      signal: testToolSignal, callId: CallId('released'), name: 'bash',
+      arguments: { command: 'true', description: 'after release' }, agent, parent,
+    })
+    expect(released.isError, text(released)).toBe(false)
+    expect(bash.modes).toEqual(['danger-full-access', 'read-only'])
   })
 
   it('keeps the exhaustiveness backstop for a rogue approval implementation', async () => {

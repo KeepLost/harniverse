@@ -126,6 +126,7 @@ ctx.tools.register(defineTool({
 - **SDK 段**（`tools:sdk`，顺序 150）：一个在组装时求值的提示词段，每次组装都会重新生成 SDK 文本。它生成 `JsonValue`、精确的 `ToolArgsMap` / `ToolOutputMap`、`ToolName`、`ToolCallError` 声明，以及映射调用作用域最终可见工具的 `tools` 命名空间（特殊名称使用带引号的键），并附带固定的使用说明。其输出具有确定性：工具按字典序排列；工具集合不变时，文本逐字节相同（有利于前缀 cache）。该代码生成器已导出，且绝不会在提示词组装期间抛出：`jsonSchemaToTs` 处理统一 schema 的每种构造并将不受支持的原始构造降级为 `unknown`。
 - **分发桥接层**（`run_code` 的 execute）：每个绑定调用都会在分发前快照为无损 JSON（`undefined`、`BigInt`、循环、稀疏数组、`-0` 和特殊对象会使该次调用被拒绝），经由每次运行独有、复用原生并发约定的池调度——调用严格按提交顺序启动，连续的 `isConcurrencySafe` 调用最多可重叠经校验的 `maxParallelSubCalls` 配置个（默认 10；设为 `1` 即恢复串行分发），被分类为独占的调用先排空池、单独运行并阻挡其后的调用——以外层执行的不透明 token 作为 `parent`，并经过完整的 pre-execute → guards → execute → post-execute → result 流水线。成功会返回策略处理后的最终规范值；失败以一条消息到达 worker，并成为 `ToolCallError(toolName, message)`。每个已启动的子调用在进入流水线时记录一条 `tool/code-dispatch-start` 事件（确定性 id `<parent>:code:<n>`，按提交顺序编号），并以一条 `tool/code-dispatch` 事件完结，携带完整模型可见 `content`/`isError` 结果，以及子调用工具给出的 `usage` 报告（若有）（采用 `tool/result` 词汇，因此 UI 会沿原生路径呈现子调用——这对事件的 `time` 字段承载每个子调用的计时）；因 run 结算而被放弃的排队调用两者都不记录。`deriveMessages()` 既不公开这两个事件，也不持久化规范值。token 关联使按提交语义工作的观察器可以延后提交内部调用的成功结果，直到最终 `run_code` 结果确定，而无需暴露进行中的外层执行；普通工具副作用不会回滚。每个子调用的 `additionalContexts` 条目都会按分发顺序通过外层 `ToolRunContext` 延迟；循环只在父级 `run_code` 结果之后追加这些上下文，从而保持相邻关系，并且即使程序后来失败，也会保留各自的来源／元数据。
 - **结算纪律**：桥接层拥有一个运行作用域的中止机制；该中止会跟随传入的外层信号，并在运行因任何原因结算时触发，因此预算耗尽会中止正在运行的子工具，而不会将其遗留。桥接层随后会在返回之前排空队列，使每个 `tool/code-dispatch` 都落在仍打开的轮次内。失败的运行会抛出 `CodeRunFailedError`（`code: 'CODE_RUN_FAILED'`，message = 失败类型 + 已捕获日志），流水线会将其转换为模型可据以自我修正的结构化 `isError`。
+- **逐程序控制**：除 `code` 和 `description` 外，`run_code` 还接受三个可选参数，各自只在所加载运行时报告对应描述符时才对外声明。`timeoutMs`（依赖 `timeout`）是本次程序的正数毫秒时限，含程序内等待工具与审批的时间：省略时沿用运行时默认值，超过运行时上限的值由运行时封顶，`0`、负数或非有限值会在任何操作执行前失败。`sandbox_permissions` + `justification`（依赖 `sandboxMode`）为本次执行申请 `workspace-write` 或 `danger-full-access`：比会话常设策略更宽的目标恰好经 `approveEscalation` 审批一次（允许 → 程序在更宽的策略下运行；拒绝、取消或不可用 → 程序不运行，模型收到错误），不比常设策略更宽的目标是空操作，`sandbox_permissions` 缺少非空 `justification` 时作为参数错误失败。获批的授权只覆盖本次程序及其发出的 `tools.*` 调用——嵌套叶子工具通过父执行 token 解析该授权，直到运行结算——绝不改变会话常设策略、后续程序或子代理；实例上限（`sandboxPolicy.limitMode`）仍然封顶。提权的程序不带状态所有者运行，位于一个既不读取也不改写保留环境变量的临时环境中。在受限运行时下，SDK 会从内部工具 schema 中省略逐工具提权参数对，工具描述携带一次性执行的提权指引。调用方停止呈现为被中止的工具调用（`AbortError`/`ABORTED`），而非程序失败。
 - **结果大小**：中间绑定值会完整传入 worker 进程，且没有逐绑定字节上限。`run_code` 返回规范的 `{ logs: string[], result?: JsonValue }`；字符串原样呈现，其他所有存在的 JSON 根都通过栈安全的美化 JSON 遍历呈现，总缩进最多为 10 个字符（更深的子树保持紧凑），`null` 保持显式，而缺少 `result` 表示程序返回 `undefined`。worker 可配置的 `maxOutputBytes`（默认 64 MiB）只应用于组合序列化后的外层日志数组、完成值或失败消息载荷；固定的结果封装语法和呈现空白不计入该上限。无效和超限的完成会明确失败，只有这个外层结果可以按常规 spill 机制处理。
 
 ### 并行执行
@@ -181,7 +182,7 @@ The available tools:
 
 #### 模型看到的内容
 
-循环会保留模型发出的参数和经过所有已组装策略后的注册表最终内容。任何抛出异常或遭到拒绝的调用，都会转换为确切的 `Error: <message>`。PTC 只返回外层程序打印的行和呈现后的返回值；两者都为空时返回 `(run_code completed with no output)`；失败时返回 `Error: code run failed (<kind>): <message>`，并根据是否存在已捕获内容，在其后附加 `Captured output:` 与捕获的行。内部分发事件只保留在日志中；后置执行监听器可以在结果之后追加带来源归属的上下文。
+循环会保留模型发出的参数和经过所有已组装策略后的注册表最终内容。任何抛出异常或遭到拒绝的调用，都会转换为确切的 `Error: <message>`。PTC 只返回外层程序打印的行和呈现后的返回值；两者都为空时返回 `(run_code completed with no output)`；失败时返回 `Error: code run failed (<kind>): <message>`，并根据是否存在已捕获内容，在其后附加 `Captured output:` 与捕获的行；调用方停止的运行呈现为 `Error: tool call aborted`（`ABORTED`）。内部分发事件只保留在日志中；后置执行监听器可以在结果之后追加带来源归属的上下文。
 
 #### Token 影响
 

@@ -112,6 +112,10 @@
     { "path": "./packages/client/ui-model-selection" },
     { "path": "./packages/client/ui-agent-preset" },
     { "path": "./packages/client/ui-permission-presets" },
+    // /resume picker and restart question card over the `resume` projection;
+    // its contract package session/session-resume has one neutral config that
+    // the Host aggregate references as well.
+    { "path": "./packages/client/ui-session-resume" },
     { "path": "./packages/client/ui-plan" },
     { "path": "./packages/client/ui-settings-plugins" },
     { "path": "./packages/client/ui-settings-shell-backend" },

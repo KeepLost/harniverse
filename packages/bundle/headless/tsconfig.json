@@ -29,6 +29,12 @@
     {
       "path": "../../core/session"
     },
+    {
+      "path": "../../session-query/session-query"
+    },
+    {
+      "path": "../../util/timeout"
+    },
     { "path": "../../core/model-policy" },
     { "path": "../../sandbox/sandbox-policy" },
     { "path": "../../interaction/user-approval" },

@@ -14,6 +14,7 @@ import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionTurnBoundary, UserMessage } from '@deepseek-ai/dsh-session'
 import { apply, Config, internals } from '../src/index.ts'
 import { reportEvent, shellExitCode } from '../src/output.ts'
+import type { Config as ModelPolicyConfig } from '@deepseek-ai/dsh-model-policy'
 
 const originalInternals = { ...internals }
 afterEach(() => { Object.assign(internals, originalInternals) })
@@ -25,8 +26,8 @@ interface Script {
   resume?(ctx: Context, sessionId: SessionId): Session
 }
 
-async function policies(ctx: Context): Promise<void> {
-  await ctx.plugin(ModelPolicy)
+async function policies(ctx: Context, modelPolicy: ModelPolicyConfig = {}): Promise<void> {
+  await ctx.plugin(ModelPolicy, modelPolicy)
   await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access' })
   await ctx.plugin(Approval)
 }
@@ -60,16 +61,41 @@ function appendTurn(
   })
 }
 
-/** Mount the real registries around a small scripted Agent factory. */
-async function bench(script: Script): Promise<{
+/** Bench-wide Model Policy: a fresh session may use the default model, `a/m2`, `a/effort` at an effort, and `b/m1` through `via-b`. */
+const MODEL_POLICY: ModelPolicyConfig = {
+  defaultProfile: 'work',
+  profiles: {
+    work: {
+      models: [
+        { provider: 'test-provider', model: 'test-model' },
+        { provider: 'a', model: 'm2' },
+        { provider: 'a', model: 'effort', reasoningEffort: 'high' },
+      ],
+      routes: ['via-b'],
+      defaultTarget: { kind: 'model', selection: { provider: 'test-provider', model: 'test-model' } },
+    },
+  },
+  routes: { 'via-b': { targets: [{ provider: 'b', model: 'm1' }] } },
+}
+
+/**
+ * Mount the real registries around a small scripted Agent factory.
+ * @param script - what the fake Agent does.
+ * @param setup - the Model Policy to mount and extra services the list operations read.
+ */
+async function bench(
+  script: Script,
+  setup: { modelPolicy?: ModelPolicyConfig; mount?: (ctx: Context) => Promise<void> } = {},
+): Promise<{
   ctx: Context
   run(options?: Partial<Config>): Promise<{ code: number; out: string; err: string; order: string[] }>
 }> {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
   await ctx.plugin(AgentRegistry)
-  await policies(ctx)
+  await policies(ctx, setup.modelPolicy ?? MODEL_POLICY)
   await ctx.plugin(AgentDefaultModelConfig, { provider: 'test-provider', model: 'test-model' })
+  await setup.mount?.(ctx)
   ctx.agents.setFactory({
     async createAgent(ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle> {
       const session = script.resume?.(ctx, options.sessionId) ?? ctx.sessions.create(options.sessionId, {
@@ -117,7 +143,7 @@ async function bench(script: Script): Promise<{
       const exited = new Promise<number>((resolve) => {
         ctx.provide('appExit', (code: number) => { order.push('exit'); resolve(code) })
       })
-      apply(ctx, { task: 'do the thing', ...options })
+      apply(ctx, new Config({ operation: 'run', task: 'do the thing', ...options }))
       return { code: await exited, out, err, order }
     },
   }
@@ -422,7 +448,7 @@ describe('headless runner', () => {
     ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'p', model: 'm' }) } as never)
     ctx.provide('sessions', { flush: () => Promise.resolve(true) } as never)
     ctx.provide('agents', { create: () => Promise.reject(new Error('factory exploded')) } as never)
-    apply(ctx, { task: 't' })
+    apply(ctx, new Config({ operation: 'run', task: 't' }))
     expect(await exited).toBe(1)
     expect(err).toBe('dsh: factory exploded\n')
     await ctx.fiber.dispose()
@@ -445,7 +471,7 @@ describe('headless runner', () => {
       },
     }
     ctx.provide('agents', { create: () => rejected } as never)
-    apply(ctx, { task: 't', json: true })
+    apply(ctx, new Config({ operation: 'run', task: 't', json: true }))
     expect(await exited).toBe(1)
     expect(err).toBe('dsh: factory exploded\n')
     await ctx.fiber.dispose()
@@ -466,7 +492,7 @@ describe('headless runner', () => {
     let release: () => void
     const settlement = new Promise<void>((resolve) => { release = resolve })
     ctx.provide('loader', { await: () => settlement } as never)
-    apply(ctx, { task: 't' })
+    apply(ctx, new Config({ operation: 'run', task: 't' }))
     await services.dispose()
     release!()
     await new Promise(resolve => setTimeout(resolve, 10))
@@ -476,11 +502,275 @@ describe('headless runner', () => {
 
   it('fails loud without the launcher-provided exit request', () => {
     const ctx = new Context()
-    expect(() => { apply(ctx, { task: 't' }) }).toThrow('must provide ctx.appExit')
+    expect(() => { apply(ctx, new Config({ operation: 'run', task: 't' })) }).toThrow('must provide ctx.appExit')
   })
 
-  it('validates config: the task is required', () => {
-    expect(() => new Config({} as never)).toThrow()
-    expect(new Config({ task: 'x' })).toEqual({ task: 'x' })
+  it('validates config: a control outside its domain is refused', () => {
+    expect(new Config({} as Partial<Config> as never)).toEqual({ operation: 'run' })
+    expect(new Config({ operation: 'run', task: 'x' })).toEqual({ operation: 'run', task: 'x' })
+    expect(new Config({ operation: 'sessions' })).toEqual({ operation: 'sessions' })
+    expect(new Config({ operation: 'run', task: 'x', model: 'a/b', permission: 'read-only', timeoutMs: 5 }))
+      .toEqual({ operation: 'run', task: 'x', model: 'a/b', permission: 'read-only', timeoutMs: 5 })
+    for (const invalid of [{ timeoutMs: 0 }, { timeoutMs: 1.5 }, { timeoutMs: 2_147_483_648 }, { permission: 'operator' }, { operation: 'usage' }]) {
+      expect(() => new Config({ operation: 'run', task: 'x', ...invalid } as never)).toThrow()
+    }
+  })
+
+  it('reports a run whose composition supplied no task as the familiar usage error', async () => {
+    const ctx = new Context()
+    await policies(ctx)
+    let err = ''
+    internals.stdout = { write: () => true }
+    internals.stderr = { write: (chunk: string) => { err += chunk; return true } }
+    const exited = new Promise<number>((resolve) => {
+      ctx.provide('appExit', resolve)
+    })
+    ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'p', model: 'm' }) } as never)
+    ctx.provide('sessions', {} as never)
+    ctx.provide('agents', {} as never)
+    apply(ctx, { operation: 'run' })
+    expect(await exited).toBe(1)
+    expect(err).toContain('a task is required')
+    await ctx.fiber.dispose()
+  })
+})
+
+describe('headless per-run controls', () => {
+  it('--model picks provider/model for this run, in agentOptions and the session row, leaving the default alone', async () => {
+    const test = await bench({
+      before(_session, agent) { expect(agent.options).toEqual({ provider: 'a', model: 'm2' }) },
+      afterPrompt(session, message) { appendTurn(session, 1, message, 'chosen', true) },
+    }, { mount: async (ctx) => { ctx.provide('llm', { listProviders: () => [{ id: 'a', name: 'A' }] } as never) } })
+    const result = await test.run({ model: 'a/m2', json: true })
+    expect(result.code, result.err).toBe(0)
+    expect(JSON.parse(result.out.split('\n')[0] ?? '')).toMatchObject({
+      type: 'session', provider: 'a', model: 'm2', resumed: false,
+    })
+    expect(test.ctx.agentDefaultModel.currentSelection()).toEqual({ provider: 'test-provider', model: 'test-model' })
+    await test.ctx.fiber.dispose()
+  })
+
+  it('--model with a bare id keeps the default provider, and on resume it outranks the recorded model', async () => {
+    const test = await bench({
+      resume: (ctx, sessionId) => {
+        const session = ctx.sessions.create(sessionId, { meta: { cwd: process.cwd() } })
+        session.append('request/header', { header: { config: { provider: 'a', model: 'recorded' } }, reason: 'initial' })
+        return session
+      },
+      before(_session, agent) { expect(agent.options).toEqual({ provider: 'test-provider', model: 'test-model' }) },
+      afterPrompt(session, message) { appendTurn(session, 1, message, 'chosen', true) },
+    })
+    const result = await test.run({ model: 'test-model', sessionId: 'session-recorded', json: true })
+    expect(result.code, result.err).toBe(0)
+    expect(JSON.parse(result.out.split('\n')[0] ?? '')).toMatchObject({
+      type: 'session', provider: 'test-provider', model: 'test-model', resumed: true,
+    })
+    await test.ctx.fiber.dispose()
+  })
+
+  it.each(['a/effort', 'a/m1', 'a/', '/model'])('refuses --model %s through the session profile gate before prompting', async (model) => {
+    const test = await bench({ afterPrompt: () => { throw new Error('unexpected prompt') } })
+    const result = await test.run({ model, json: true })
+    expect(result.code).toBe(1)
+    expect(JSON.parse(result.out)).toEqual({ type: 'error', code: 'INVALID_TASK', message: 'model is not permitted by the session profile' })
+    expect(result.err).toContain('model is not permitted')
+    await test.ctx.fiber.dispose()
+  })
+
+  it('--permission read-only narrows every resolution of this run and records no mode switch', async () => {
+    const test = await bench({
+      before(session) { expect(test.ctx.sandboxPolicy.resolve({ session }).mode).toBe('workspace-write') },
+      afterPrompt(session, message) {
+        expect(test.ctx.sandboxPolicy.resolve({ session }).mode).toBe('read-only')
+        appendTurn(session, 1, message, 'read only', true)
+        expect(session.events.some(event => event.type === 'sandbox/mode')).toBe(false)
+      },
+    })
+    const result = await test.run({ permission: 'read-only', json: true })
+    expect(result.code, result.err).toBe(0)
+    expect(result.out).toContain('"mode":"read-only"')
+    expect(test.ctx.sandboxPolicy.resolve({}).mode).toBe('read-only')
+    await test.ctx.fiber.dispose()
+  })
+
+  it.each([
+    { permission: 'read-only', admitted: true },
+    { permission: 'workspace-write', admitted: false },
+  ] as const)('--permission $permission over a read-only session is admitted: $admitted', async ({ permission, admitted }) => {
+    const test = await bench({
+      resume: (ctx, sessionId) => {
+        const session = ctx.sessions.create(sessionId, { meta: { cwd: process.cwd() } })
+        session.append('sandbox/mode', { mode: 'read-only' })
+        return session
+      },
+      afterPrompt(session, message) { appendTurn(session, 1, message, 'still read only', true) },
+    })
+    const result = await test.run({ permission, sessionId: 'session-readonly', json: true })
+    expect(result.code).toBe(admitted ? 0 : 1)
+    if (admitted) {
+      expect(result.out).toContain('"mode":"read-only"')
+    } else {
+      expect(JSON.parse(result.out)).toMatchObject({ type: 'error', code: 'INVALID_PERMISSION' })
+      expect(result.err).toBe('dsh: --permission workspace-write is wider than the effective read-only\n')
+    }
+    await test.ctx.fiber.dispose()
+  })
+
+  it('refuses --permission danger-full-access on a fresh session before prompting', async () => {
+    const test = await bench({ afterPrompt: () => { throw new Error('unexpected prompt') } })
+    const result = await test.run({ permission: 'danger-full-access' })
+    expect(result).toEqual({
+      code: 1, out: '', err: 'dsh: --permission danger-full-access is wider than the effective workspace-write\n', order: ['exit'],
+    })
+    await test.ctx.fiber.dispose()
+  })
+
+  it('--timeout cancels a hanging run, reports RUN_TIMEOUT before the final row and exits 1', async () => {
+    const cancels: unknown[] = []
+    const test = await bench({
+      afterPrompt(session, message) {
+        return new Promise<void>((resolve) => {
+          Object.assign(test.ctx.agents.get(session.id)!, {
+            cancel: (cause: unknown) => {
+              cancels.push(cause)
+              appendTurn(session, 1, message, 'partial', false)
+              resolve()
+            },
+          })
+        })
+      },
+    })
+    const result = await test.run({ timeoutMs: 5, json: true })
+    expect(cancels).toEqual([{ kind: 'hook', reason: 'RUN_TIMEOUT' }])
+    expect(result.code).toBe(1)
+    const rows = result.out.trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
+    expect(rows.map(row => row.type)).toEqual(['session', 'status', 'status', 'text', 'status', 'status', 'error', 'final'])
+    expect(rows.at(-2)).toEqual({ type: 'error', code: 'RUN_TIMEOUT', message: 'the run exceeded --timeout (5 ms)' })
+    expect(rows.at(-1)).toMatchObject({ type: 'final', reason: { kind: 'aborted' }, text: 'partial' })
+    expect(result.err).toContain('dsh: the run exceeded --timeout (5 ms)')
+    expect(result.order).toEqual(['flush', 'exit'])
+    await test.ctx.fiber.dispose()
+  })
+
+  it('--model keeps a slashed model id whole when its prefix is not a registered provider', async () => {
+    const base = MODEL_POLICY.profiles?.work
+    if (base === undefined) throw new Error('fixture: the bench profile is missing')
+    const policy: ModelPolicyConfig = {
+      ...MODEL_POLICY,
+      profiles: { work: { ...base, models: [...base.models, { provider: 'test-provider', model: 'vendor/m2' }] } },
+    }
+    const test = await bench({
+      before(_session, agent) { expect(agent.options).toEqual({ provider: 'test-provider', model: 'vendor/m2' }) },
+      afterPrompt(session, message) { appendTurn(session, 1, message, 'chosen', true) },
+    }, { modelPolicy: policy, mount: async (ctx) => { ctx.provide('llm', { listProviders: () => [{ id: 'a', name: 'A' }] } as never) } })
+    const result = await test.run({ model: 'vendor/m2', json: true })
+    expect(result.code, result.err).toBe(0)
+    expect(JSON.parse(result.out.split('\n')[0] ?? '')).toMatchObject({ type: 'session', provider: 'test-provider', model: 'vendor/m2' })
+    await test.ctx.fiber.dispose()
+  })
+
+  it('--timeout leaves a completed run alone', async () => {
+    const test = await bench({
+      before(_session, agent) { Object.assign(agent, { cancel: () => { throw new Error('unexpected cancel') } }) },
+      afterPrompt(session, message) { appendTurn(session, 1, message, 'in time', true) },
+    })
+    expect(await test.run({ timeoutMs: 60_000 })).toEqual({ code: 0, out: 'in time\n', err: '', order: ['flush', 'exit'] })
+    await test.ctx.fiber.dispose()
+  })
+})
+
+/** Services the list operations read: a broken provider, two healthy ones, and a session corpus. */
+function listServices(ctx: Context): void {
+  ctx.provide('llm', {
+    listProviders: () => [{ id: 'b', name: 'B' }, { id: 'broken', name: 'Broken' }, { id: 'a', name: 'A' }],
+    listModels: async (provider: string) => {
+      if (provider === 'broken') throw new Error('provider down')
+      return provider === 'a'
+        ? [{ provider, id: 'm2', name: 'A M2' }, { provider, id: 'effort', name: 'A Effort' }, { provider, id: 'm1', name: 'A M1' }]
+        : [{ provider, id: 'm1', name: 'B M1' }]
+    },
+  } as never)
+  const headers = [
+    { id: SessionId('session-new'), createdAt: 20, cwd: '/work', parentSession: SessionId('session-old') },
+    { id: SessionId('session-titled'), createdAt: 20, cwd: '/work' },
+    { id: SessionId('session-plain'), createdAt: 10 },
+    { id: SessionId('session-broken'), createdAt: 5, cwd: '/gone' },
+  ]
+  ctx.provide('sessionQuery', {
+    listSessions: async () => headers.map(header => ({ header, live: false, persisted: true })),
+    readTitleSnapshots: async (ids: readonly SessionId[]) => ids.map(sessionId => sessionId === 'session-broken'
+      ? { sessionId, status: 'rejected', reason: new Error('unreadable log') }
+      : {
+        sessionId,
+        status: 'fulfilled',
+        value: { session: {}, ...(sessionId === 'session-titled' ? { title: { title: 'Titled' } } : {}) },
+      }),
+  } as never)
+}
+
+const dormant = {
+  async mount(ctx: Context): Promise<void> {
+    listServices(ctx)
+    ctx.sandboxPolicy.limitWrites = () => { throw new Error('the runner must stay dormant') }
+  },
+}
+
+describe('headless list operations', () => {
+  it('sessions prints the top-level sessions newest first with nullable titles, as one JSON document', async () => {
+    const test = await bench({ afterPrompt: () => { throw new Error('unexpected prompt') } }, dormant)
+    const result = await test.run({ operation: 'sessions' })
+    expect(result).toEqual({
+      code: 0,
+      out: `${JSON.stringify([
+        { id: 'session-titled', createdAt: 20, cwd: '/work', title: 'Titled' },
+        { id: 'session-plain', createdAt: 10, cwd: null, title: null },
+        { id: 'session-broken', createdAt: 5, cwd: '/gone', title: null },
+      ], null, 2)}\n`,
+      err: '',
+      order: ['exit'],
+    })
+    expect(test.ctx.sessions.list()).toEqual([])
+    await test.ctx.fiber.dispose()
+  })
+
+  it('models prints what --model under the default profile admits, sorted by provider then id, skipping a provider that fails', async () => {
+    const test = await bench({ afterPrompt: () => { throw new Error('unexpected prompt') } }, dormant)
+    const result = await test.run({ operation: 'models' })
+    expect(result).toEqual({
+      code: 0,
+      out: `${JSON.stringify([
+        { provider: 'a', id: 'm2', name: 'A M2' },
+        { provider: 'b', id: 'm1', name: 'B M1' },
+      ], null, 2)}\n`,
+      err: '',
+      order: ['exit'],
+    })
+    await test.ctx.fiber.dispose()
+  })
+
+  it('models lists every advertised model when the default profile is unrestricted', async () => {
+    const test = await bench({ afterPrompt: () => { throw new Error('unexpected prompt') } }, {
+      modelPolicy: { defaultProfile: 'unrestricted' },
+      mount: async (ctx) => { listServices(ctx) },
+    })
+    const result = await test.run({ operation: 'models' })
+    expect(result.code, result.err).toBe(0)
+    expect(JSON.parse(result.out)).toEqual([
+      { provider: 'a', id: 'effort', name: 'A Effort' },
+      { provider: 'a', id: 'm1', name: 'A M1' },
+      { provider: 'a', id: 'm2', name: 'A M2' },
+      { provider: 'b', id: 'm1', name: 'B M1' },
+    ])
+    await test.ctx.fiber.dispose()
+  })
+
+  it.each([
+    { operation: 'sessions', service: 'sessionQuery' },
+    { operation: 'models', service: 'llm' },
+  ] as const)('$operation fails loud when the composition provides no $service service', async ({ operation, service }) => {
+    const test = await bench({ afterPrompt: () => { throw new Error('unexpected prompt') } })
+    const result = await test.run({ operation })
+    expect(result).toEqual({ code: 1, out: '', err: `dsh: headless-runner: listing ${operation} requires the ${service} service\n`, order: ['exit'] })
+    await test.ctx.fiber.dispose()
   })
 })

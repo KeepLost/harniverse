@@ -24,7 +24,7 @@ Absorb the official PTC line at pinned `fcc0ad4621`:
 
 **Port only the two notes onto the fresh-process provider.** Neither behavior has a substrate there: no persistent process exists to retain a Script context in, and no control channel exists to carry a cooperative stop.
 
-**Port the upstream `tool-executor-ptc` package.** It is built on the upstream `dsh-tools` pipeline API harniverse does not carry. The registry-owned `run_code` transport stays in `dsh-tools` and adapts to the new seam instead; upstream's per-call `timeoutMs`/sandbox-escalation tool controls are not ported (harniverse deployments configure budgets on the runtime plugin; recorded as a Known Limitation of the node provider's README).
+**Port the upstream `tool-executor-ptc` package.** It is built on the upstream `dsh-tools` pipeline API harniverse does not carry. The registry-owned `run_code` transport stays in `dsh-tools` and adapts to the new seam instead; its per-program `timeoutMs` and sandbox-escalation controls are a Harniverse-owned addition described in [`run_code` per-program call controls](../feature/2026-12-30-run-code-call-controls.md), not part of the upstream executor.
 
 **Port the upstream experimental Python provider.** Harniverse keeps its own fresh-process Python backend in the product group; adapting it to the seam preserves its fd-3 protocol and tests.
 

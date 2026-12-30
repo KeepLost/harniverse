@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-`ctx.sandboxPolicy.limitWrites()` 将整个实例后续的策略解析结果限制在 `workspace-write` 以内，包括显式覆盖。现有模式或请求模式为 `read-only` 时仍保持只读。释放注册或卸载调用方只移除该次限制，不改变会话事件和已经运行的进程。
+`ctx.sandboxPolicy.limitWrites()` 将整个实例后续的策略解析结果限制在 `workspace-write` 以内，包括显式覆盖；`limitMode(mode)` 把上限设为任意一个模式，同时生效时取最严格者。现有模式或请求模式更严格时保持不变。释放注册或卸载调用方只移除该次限制，不改变会话事件和已经运行的进程。
 
 沙箱策略解析的唯一归属位置：部署默认 [`SandboxMode`](../sandbox/README.md) 与回退根目录，加上每个会话的持久模式覆盖与作为其工作区根的有效工作目录。每项负责强制执行的能力在每次调用时都会收到一项解析完成的模式与根目录策略；模型在每次请求前会收到当前策略，而不会另收一份能力清单。
 
@@ -17,8 +17,9 @@
 
 ## 接口
 
-- `ctx.sandboxPolicy.resolve({ session?, mode? })`：解析一项完整的逐调用策略。显式批准的模式优先于会话最后一条 `sandbox/mode` 事件，后者又优先于 `defaultMode`；会话不可变的 `cwd` 会先按文件系统语义规范化，再成为 `workspaceRoot`，否则使用配置的回退值。规范化先于词法归一化，因此 `symlink/..` 与进程工作目录解析保持一致。
+- `ctx.sandboxPolicy.resolve({ session?, mode?, parent? })`：解析一项完整的逐调用策略。显式批准的模式优先于外层执行已注册的提权（`parent`），后者又优先于会话最后一条 `sandbox/mode` 事件，再优先于 `defaultMode`；生效中的实例上限会对结果封顶；会话不可变的 `cwd` 会先按文件系统语义规范化，再成为 `workspaceRoot`，否则使用配置的回退值。规范化先于词法归一化，因此 `symlink/..` 与进程工作目录解析保持一致。
 - `ctx.sandboxPolicy.defaultMode`／`ctx.sandboxPolicy.workspaceRoot`：`resolve()` 使用的部署默认值与回退根目录。
+- `ctx.sandboxPolicy.registerExecutionMode(token, mode)`：把一次已批准的沙箱提权限定在一个外层执行之内：其嵌套调用以该 token 作为 `parent` 传入，无需再次询问即可解析到已批准的模式。该授权只存在于运行时，从不改变会话常设策略，绝不会到达其他会话、后续执行或子代理；调用方执行返回的释放函数即告结束，并始终受 `limitMode` 封顶。`run_code` 在提权程序运行期间注册它；bash、pwsh、write 与 edit 转发各自的 `parent` token。
 - `sandbox:policy`：直接派生自 `resolve({ session })` 的请求时缓存安全上下文贡献。它说明该模式中与具体能力无关的文件操作约定，以及 `workspace-write` 下规范化的会话工作区；工具归属方仍负责特定于操作的拒绝与升权引导。
 - `effectiveSandboxMode(events)`：会话 `sandbox/mode` 事件的纯 fold（最后一次切换胜出，没有则为 `undefined`），在 `resolve()` 内使用。
 - `setSandboxMode(session, mode)`：逐会话覆盖的唯一写入路径：恰好追加一条 `sandbox/mode` 事件。切换本身就是事件；不会在带外修改模式。

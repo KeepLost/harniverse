@@ -157,7 +157,8 @@ function restoreReplayState(value: unknown, consumedEvents: number): ReplayState
   const { header, surface, surfaceTokens, stepStart, anchor } = value
   if (!isStoredHeader(header) || !isStoredSurface(surface) || !isTokens(surfaceTokens)
     || !isStoredStepStart(stepStart) || !isStoredAnchor(anchor)) return undefined
-  return { consumedEvents, header, surface, surfaceTokens, stepStart, anchor }
+  // The restored snapshot is frozen; the fold extends the live surface in place.
+  return { consumedEvents, header, surface: [...surface], surfaceTokens, stepStart, anchor }
 }
 
 /** Sum disjoint provider usage buckets without double-counting reasoning output. */

@@ -58,6 +58,7 @@
 | [permission-presets.md](permission-presets.md) | 权限预设层：`PresetSpec`/`PresetOption`、派生的 `custom` 状态、仅记日志的 `permission/preset` 事件 |
 | [plan.md](plan.md) | 计划模式：仅记日志的 `plan/mode` 状态、待定选择的冲刷、`PlanModeConfig`、`exit_plan_mode` 审阅流程 |
 | [supervision.md](supervision.md) | 会话级人工监督模式、持久化的 `supervision/mode`、策略继承，以及 `ctx.supervision` 服务 |
+| [session-resume.md](session-resume.md) | Host 重启后的续跑：仅记日志的 `resume/mode`、`resume/asked` 和 `resume/decided` 事件、`resume` 投影，以及 `session_resume` 运行标记 |
 | [hooks.md](hooks.md) | hook 执行器与工具：`ctx.hookExecutor`、工作区 hook 文件审批、unsupervised 下的 hook 门禁 |
 | [invariants.md](invariants.md) | 运行时不变式注册表：选择配置 `Config`、`InvariantInstaller`/`InvariantFailure`、空配套插件约定 |
 | [plugin-diagnostics.md](plugin-diagnostics.md) | 结构化只读插件发现项、effect 作用域检查、失败隔离与三个已装配 Cordis 生命周期域 |

@@ -40,6 +40,42 @@ export const WIDER_MODES: Record<string, readonly SandboxMode[]> = {
  */
 export const ESCALATION_TARGETS: readonly SandboxMode[] = ['workspace-write', 'danger-full-access']
 
+/** Parameter schema fields for one family's `sandbox_permissions` / `justification` pair. */
+export interface EscalationSchemaFields {
+  /** The requested mode: a string constrained to {@link ESCALATION_TARGETS}. */
+  readonly sandbox_permissions: {
+    readonly type: 'string'
+    readonly enum: readonly SandboxMode[]
+    readonly description: string
+  }
+  /** The paired reason, required with `sandbox_permissions` by {@link validateEscalationArgs}. */
+  readonly justification: {
+    readonly type: 'string'
+    readonly description: string
+  }
+}
+
+/**
+ * The `run_code` program's escalation pair: the one schema a whole-program
+ * escalation is advertised through. A program is not a denied retry, so its
+ * texts state the one-execution scope instead of the per-command retry rule;
+ * the strict-wider check still happens per call at execution.
+ */
+export const ESCALATION_SCHEMA_FIELDS: Readonly<Record<'program', EscalationSchemaFields>> = Object.freeze({
+  program: Object.freeze({
+    sandbox_permissions: Object.freeze({
+      type: 'string',
+      enum: Object.freeze([...ESCALATION_TARGETS]),
+      description: 'Wider sandbox mode for this complete program execution; requires justification and approval.',
+    }),
+    justification: Object.freeze({
+      type: 'string',
+      description: 'Reason this complete program needs wider access, shown to the user for approval. '
+        + 'Use the language of the user’s current request.',
+    }),
+  }),
+})
+
 /**
  * Remove a model's redundant same-mode escalation declaration before the
  * paired-field validator runs. The schema is registry-global, so a model may
@@ -157,7 +193,10 @@ export interface EscalationRequest {
   justification: string
   /** The call's effective mode (session override ?? composition default); requesting it or a weaker mode needs no approval. */
   effectiveMode: SandboxMode
-  /** The family's noun for the escalated action in user-facing texts (`command` for bash, `operation` for fs). */
+  /**
+   * The family's noun for the escalated action in user-facing texts (`command` for bash,
+   * `operation` for fs, `program` for a `run_code` program).
+   */
   subject: string
 }
 

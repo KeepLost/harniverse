@@ -78,8 +78,10 @@ interface SandboxExecutionPolicy {
 interface SandboxPolicyRequest {
   /** Calling session; its immutable cwd becomes the workspace boundary. */
   session?: Session
-  /** Explicit approved mode override, which outranks session policy. */
+  /** Explicit approved mode override, which outranks the enclosing execution and session policy. */
   mode?: SandboxMode
+  /** Token of the enclosing execution whose registered escalation mode applies to this nested call. */
+  parent?: symbol
 }
 ```
 
@@ -192,13 +194,13 @@ Abstract process-sandbox service. confine must return enforcing argv or fail clo
 abstract confine(argv: readonly string[], policy: SandboxPolicy, signal?: AbortSignal): ConfinedArgv | Promise<ConfinedArgv>
 ```
 
-Source: [`packages/sandbox/sandbox/src/index.ts:174`](../../packages/sandbox/sandbox/src/index.ts)
+Source: [`packages/sandbox/sandbox/src/index.ts:175`](../../packages/sandbox/sandbox/src/index.ts)
 
 <a id="ctxsandboxpolicy--sandboxpolicyservice"></a>
 
 ### `ctx.sandboxPolicy` — `SandboxPolicyService`
 
-The sandbox-policy service (`ctx.sandboxPolicy`). Owns the deployment default mode, fallback workspace root, and current request-time policy section. Tool layers call resolve for each execution so a session's mode log and immutable cwd travel together to every enforcing capability.
+The sandbox-policy service (`ctx.sandboxPolicy`). Owns the deployment default mode, fallback workspace root, transient execution-scoped escalation grants (registerExecutionMode), and current request-time policy section. Tool layers call resolve for each execution so a session's mode log and immutable cwd travel together to every enforcing capability.
 
 ```ts cordis-catalog
 /**
@@ -208,9 +210,31 @@ The sandbox-policy service (`ctx.sandboxPolicy`). Owns the deployment default mo
 limitWrites(): () => void
 
 /**
+ * Cap this instance's future resolutions at one mode, so no session, explicit
+ * override or delegated child resolves wider; a narrower standing or requested
+ * mode stays as it is.
+ * @param mode - the widest mode any later resolution may return.
+ * @returns the caller-owned disposer; the strictest concurrent limit wins.
+ */
+limitMode(mode: SandboxMode): () => void
+
+/**
+ * Scope an approved sandbox escalation to one enclosing execution, so the
+ * nested calls it makes resolve the approved mode without asking again.
+ * The grant is never persisted, never changes the session's standing mode,
+ * and never reaches another session, a later execution, or a subagent.
+ * Instance limits ({@link limitMode}) still cap every resolution under it.
+ * @param token - the enclosing execution's identity, passed by its nested calls as `parent`.
+ * @param mode - the approved sandbox mode for the duration of that execution.
+ * @returns the disposer that removes the grant; call it when the execution settles.
+ */
+registerExecutionMode(token: symbol, mode: SandboxMode): () => void
+
+/**
  * Resolve the complete policy for one capability call. An approved explicit
- * mode outranks the session's last `sandbox/mode` event, which outranks the
- * deployment default. The session's effective working directory — its last
+ * mode outranks the enclosing execution's registered escalation ({@link registerExecutionMode}),
+ * which outranks the session's last `sandbox/mode` event, which outranks the
+ * deployment default; an active instance limit caps the result. The session's effective working directory — its last
  * logged `working-directory/change`, else its header cwd — is its
  * workspace-write boundary, so a directory change moves the root with it
  * while already-running operations and processes keep the policy they
@@ -219,7 +243,7 @@ limitWrites(): () => void
  * root exists and a call without a session cwd fails instead. Configured
  * extra roots and this Session's active registrations are snapshotted
  * together.
- * @param request - optional session and approved mode override.
+ * @param request - optional session, approved mode override, and enclosing execution token.
  * @returns the fully resolved per-call mode and absolute workspace root.
  */
 resolve(request: SandboxPolicyRequest = {}): SandboxExecutionPolicy
@@ -250,5 +274,5 @@ overrideOf(session: Session): SandboxMode | undefined
 
 Types: [Session](session.md)
 
-Source: [`packages/sandbox/sandbox-policy/src/index.ts:124`](../../packages/sandbox/sandbox-policy/src/index.ts)
+Source: [`packages/sandbox/sandbox-policy/src/index.ts:137`](../../packages/sandbox/sandbox-policy/src/index.ts)
 <!-- END GENERATED cordis-surface -->

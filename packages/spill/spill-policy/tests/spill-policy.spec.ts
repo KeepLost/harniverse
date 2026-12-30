@@ -214,7 +214,8 @@ describe('outer PTC failure capture', () => {
     const events: unknown[] = []
     const agent = {
       session: {
-        header: { id: SessionId('code-spill'), cwd: '/workspace' },
+        header: { id: SessionId('code-spill'), cwd: process.cwd() },
+        latestEvent: () => undefined,
         append: (_type: string, data: unknown) => { events.push(data) },
       },
     }
@@ -265,7 +266,8 @@ describe('the durable dispatch-log arm', () => {
     const events: { type: string; data: unknown }[] = []
     const agent = {
       session: {
-        header: { id: SessionId('dispatch-spill'), cwd: '/workspace' },
+        header: { id: SessionId('dispatch-spill'), cwd: process.cwd() },
+        latestEvent: () => undefined,
         append: (type: string, data: unknown) => { events.push({ type, data }) },
       },
     }
@@ -349,7 +351,8 @@ describe('the durable dispatch-log arm', () => {
     const events: { type: string; data: unknown }[] = []
     const agent = {
       session: {
-        header: { id: SessionId('dispatch-slow-spill'), cwd: '/workspace' },
+        header: { id: SessionId('dispatch-slow-spill'), cwd: process.cwd() },
+        latestEvent: () => undefined,
         append: (type: string, data: unknown) => { events.push({ type, data }) },
       },
     }
@@ -408,7 +411,8 @@ describe('the durable dispatch-log arm', () => {
     const events: { type: string; data: unknown }[] = []
     const agent = {
       session: {
-        header: { id: SessionId('dispatch-spill-bound'), cwd: '/workspace' },
+        header: { id: SessionId('dispatch-spill-bound'), cwd: process.cwd() },
+        latestEvent: () => undefined,
         append: (type: string, data: unknown) => { events.push({ type, data }) },
       },
     }
@@ -461,7 +465,8 @@ describe('the durable dispatch-log arm', () => {
     const events: { type: string; data: unknown }[] = []
     const agent = {
       session: {
-        header: { id: SessionId('dispatch-spill-fail'), cwd: '/workspace' },
+        header: { id: SessionId('dispatch-spill-fail'), cwd: process.cwd() },
+        latestEvent: () => undefined,
         append: (type: string, data: unknown) => { events.push({ type, data }) },
       },
     }

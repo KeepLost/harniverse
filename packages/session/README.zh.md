@@ -40,8 +40,18 @@
 
 部署可以注册一个模型驱动提供方；未注册时，服务仍保留确定性回退机制。
 
+## 重启后续跑
+
+按会话自身的 `/resume` 模式，对最新一轮被 Host 重启中断的每个会话选择继续、询问或不做处理。
+
+| 包 | 职责 | ctx 键 |
+|---|---|---|
+| [`session-resume/`](session-resume/README.md) | 记录会话级模式、维护运行标记、运行启动扫描，并记录重启问题及其答复 | 注册到 `ctx.commands` 和 `ctx.sessionProjections` |
+
+浏览器选择器与问题卡片是客户端包 [`ui-session-resume`](../client/ui-session-resume/README.md)。
+
 ## 遥测
 
 会话遥测（`session-telemetry`、`session-telemetry-otel` 与 `anonymous-user-id`）已随[退役决策](../../.agents/notes/implemented/feature/2026-10-02-telemetry-retirement.md)整体移除。
 
-子系统参考：[persistence.md](../../docs/subsystems/persistence.md)、[session-projection.md](../../docs/subsystems/session-projection.md) 与 [session-title.md](../../docs/subsystems/session-title.md)。同一时间只允许一个标题提供方注册；demo 主干挂载回退服务，两个模型提供方都留在默认组合之外。
+子系统参考：[persistence.md](../../docs/subsystems/persistence.md)、[session-projection.md](../../docs/subsystems/session-projection.md)、[session-title.md](../../docs/subsystems/session-title.md) 与 [session-resume.md](../../docs/subsystems/session-resume.md)。同一时间只允许一个标题提供方注册；demo 主干挂载回退服务，两个模型提供方都留在默认组合之外。
