@@ -48,6 +48,7 @@ export const resumeViewSchema = z.object({
   pending: z.boolean(),
 }).strict() as unknown as z.ZodType<ResumeView>
 
+/** The projection value of a session that never chose a mode and holds no pending question. */
 export const NO_RESUME: ResumeView = { mode: 'off', pending: false }
 
 /** Marker value: the session's latest Turn opened and has not ended since. */

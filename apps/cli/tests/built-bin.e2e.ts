@@ -404,7 +404,8 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
         const listed = await runBuiltBin(['--profile', 'headless', operation], { DSH_HOME: home })
         expect(listed.code, `${operation}: ${listed.stderr}`).toBe(0)
         expect(listed.stderr).toBe('')
-        expect(listed.stdout).toBe('[]\n')
+        // execa strips the child's final newline; the process itself prints `[]` plus one.
+        expect(listed.stdout).toBe('[]')
       }
     } finally {
       rmSync(home, { recursive: true, force: true })
@@ -467,7 +468,7 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
         title: expect.any(String) as string,
       }])
       expect(listed.stdout.startsWith('[\n  {\n    "id": "')).toBe(true)
-      expect(listed.stdout.endsWith('\n  }\n]\n')).toBe(true)
+      expect(listed.stdout.endsWith('\n  }\n]')).toBe(true)
       const count = server.requests.length
       for (const target of [id, 'session-missing']) {
         const denied = await runBuiltBin([...args, '--session-id', target, 'wrong directory'], env, tmpdir())
