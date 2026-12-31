@@ -34,9 +34,9 @@
     "lib/configuration.js",
     "lib/process.js",
     "lib/persistent-process.js",
+    "lib/restricted-worker.js",
     "locale/*.json",
-    "lib/types/**/*.d.ts",
-    "lib/restricted-worker.js"
+    "lib/types/**/*.d.ts"
   ],
   "license": "MIT",
   "publishConfig": {

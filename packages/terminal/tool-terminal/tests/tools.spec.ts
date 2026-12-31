@@ -97,6 +97,9 @@ function stubBackend() {
   return { backend, sessions }
 }
 
+/** Distinguishes the sessions setups create, since owned job ids never repeat within one session. */
+let setups = 0
+
 async function setup(jobs: boolean, config: ToolPty.Config = {}) {
   const base = await setupBase(jobs)
   await base.ctx.plugin(ToolPty, config)
@@ -115,7 +118,8 @@ async function setupBase(jobs: boolean) {
     await ctx.plugin(LocalJobRegistry)
     await ctx.plugin(ToolTasks)
   }
-  return { ctx, stub, agent: fakeAgent(ctx, jobs ? 'with-tasks' : 'foreground') }
+  // Owned job ids count per session for the whole process, so each setup owns a distinct session.
+  return { ctx, stub, agent: fakeAgent(ctx, `${jobs ? 'with-tasks' : 'foreground'}-${++setups}`) }
 }
 
 let callNumber = 0
