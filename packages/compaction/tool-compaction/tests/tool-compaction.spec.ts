@@ -794,10 +794,12 @@ describe('context_compact from inside a program', () => {
     await ctx.tools.execute({
       signal: new AbortController().signal, callId: CallId('span'), name: 'composite', arguments: { reason: 'early scratch work', from: 2, to: 3 }, agent,
     })
+    compact.compactIfNeeded.mockRejectedValueOnce(new Error('engine offline'))
     // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- a non-Error failure is the subject
-    compact.compactIfNeeded.mockRejectedValueOnce('engine offline')
+    compact.compactIfNeeded.mockRejectedValueOnce('plain text')
     await ctx.tools.execute({ signal: new AbortController().signal, callId: CallId('whole'), name: 'composite', arguments: {}, agent })
-    expect(inner).toHaveLength(2)
+    await ctx.tools.execute({ signal: new AbortController().signal, callId: CallId('whole-2'), name: 'composite', arguments: {}, agent })
+    expect(inner).toHaveLength(3)
     expect(compact.compactRegionMock).not.toHaveBeenCalled()
     await boundary()
     expect(compact.compactRegionMock).toHaveBeenCalledWith(expect.any(Number), expect.any(Number), agent, expect.anything())
@@ -805,10 +807,13 @@ describe('context_compact from inside a program', () => {
       const block = call[0]?.content[0]
       return block?.type === 'text' ? block.text : ''
     })
+    expect(reports).toHaveLength(3)
     expect(reports[0]).toContain('Compacted positions 2–3 (4 history items, ~321 tokens)')
     expect(reports[1]).toContain('Compaction request failed: engine offline')
+    // A rejection that is not an Error is reported by its text form.
+    expect(reports[2]).toContain('Compaction request failed: plain text')
     await boundary()
-    expect(inject).toHaveBeenCalledTimes(2)
+    expect(inject).toHaveBeenCalledTimes(3)
   })
 
   it('propagates an abort that lands while a queued request runs', async () => {
