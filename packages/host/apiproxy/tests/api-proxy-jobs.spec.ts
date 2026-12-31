@@ -47,6 +47,9 @@ function producer(label = 'sleep 60') {
   return { spec, reads, settle: (outcome: JobOutcome) => { settle(outcome) } }
 }
 
+/** Distinguishes the sessions the harnesses create. */
+let setups = 0
+
 async function harness(withRegistry: boolean): Promise<{ ctx: Context; session: Session; agent: Agent }> {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
@@ -56,7 +59,8 @@ async function harness(withRegistry: boolean): Promise<{ ctx: Context; session: 
     await ctx.plugin(LocalJobRegistry)
     ctx.jobs.attachController('api-proxy-test')
   }
-  const session = ctx.sessions.create()
+  // Owned job ids count per session for the whole process, so each harness owns a distinct session.
+  const session = ctx.sessions.create(SessionId(`jobs-${++setups}`))
   const agent = {
     id: session.id,
     session,
