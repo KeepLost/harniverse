@@ -16,12 +16,15 @@ import {
   createMessage,
   createToolResultMessage,
   createUserMessage,
+  type UserMessage,
 } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import type { ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import { createScope } from '@deepseek-ai/dsh-scope'
 import * as toolCompaction from '@deepseek-ai/dsh-tool-compaction'
 
 const RESULT: CompactionResult = {
@@ -85,7 +88,7 @@ describe('context_compact', () => {
 
     expect(test.ctx.tools.schemas({ session: test.agent.session })).toContainEqual({
       name: 'context_compact',
-      description: 'Compact older conversation history while retaining recent context, replacing the compacted messages with a summary. Use after detailed prior context is no longer needed. Without from and to, policy keeps a recent tail and compacts everything before it; pass outline: true first to choose a span yourself.',
+      description: 'Compact older conversation history while retaining recent context, replacing the compacted messages with a summary. Use after detailed prior context is no longer needed. Without from and to, policy keeps a recent tail and compacts everything before it; pass outline: true first to choose a span yourself. From inside a program the request is accepted now and runs before the next model request; its report arrives then.',
       parameters: {
         type: 'object',
         properties: {
@@ -709,5 +712,82 @@ describe('context_compact on a windowed session', () => {
     expect(toolCompaction.resolveSpan(windowed, 1, 99)).toMatchObject({ start: 1, end: 7, startPosition: 1, endPosition: 3, snapped: 0 })
     // The closed-turn boundary and the three stored surface nodes are the only facts that live before the window.
     expect([...new Set(reads)].sort((a, b) => a - b)).toEqual([1, 4, 7, 8])
+  })
+})
+
+describe('context_compact from inside a program', () => {
+  async function planned() {
+    const test = await setup()
+    const inject = vi.fn<(message: UserMessage) => void>()
+    const agent = { ...test.agent, id: SessionId('tool-compaction'), inject } as unknown as Agent
+    await test.ctx.plugin(Object.assign((inner: Context) => {
+      const scope = createScope(inner, agent)
+      scope.ctx.tools.presentPlans([{ id: 'chat', native: ['composite', 'context_compact'], requiresRuntime: false }])
+    }, { inject: ['tools'] }))
+    test.ctx.tools.initializeToolPlan(agent)
+    const inner: { text: string }[] = []
+    test.ctx.tools.register(defineTool({
+      name: 'composite',
+      description: 'Runs context_compact as a sub-call.',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      async execute(_args, exec) {
+        const result = await test.ctx.tools.execute({
+          signal: exec.signal, callId: CallId('nested'), name: 'context_compact', arguments: { reason: 'phase complete' }, agent, parent: exec.token,
+        })
+        const first = result.content[0]
+        const value = result.value
+        inner.push({ text: result.isError ? `error: ${first?.type === 'text' ? first.text : ''}` : typeof value === 'string' ? value : JSON.stringify(value) })
+        return 'done'
+      },
+    }))
+    const boundary = () => test.ctx.waterfall(
+      'agent/request',
+      { agent, turn: 1, step: 1, signal: new AbortController().signal },
+      () => Promise.resolve({ provider: 'p', model: 'm' } as never),
+    )
+    return { ...test, agent, inner, boundary, inject }
+  }
+
+  it('refuses inside a program outside a tool plan, and on one queues each request for the next request boundary', async () => {
+    const legacy = await setup()
+    const refused = await legacy.ctx.tools.execute({
+      signal: new AbortController().signal, callId: CallId('legacy'), name: 'context_compact', arguments: { reason: 'x' }, agent: legacy.agent,
+      parent: Symbol('outer') as ToolExecutionToken,
+    })
+    const refusal = refused.content[0]
+    expect(refusal?.type).toBe('text')
+    expect(String(refusal?.type === 'text' ? refusal.text : '').includes('cannot run inside another tool')).toBe(true)
+    expect(legacy.compact.compactIfNeeded).not.toHaveBeenCalled()
+    const { ctx, agent, inner, boundary, compact, inject } = await planned()
+    for (const callId of ['a', 'b']) {
+      await ctx.tools.execute({ signal: new AbortController().signal, callId: CallId(callId), name: 'composite', arguments: {}, agent })
+    }
+    expect(inner.map(entry => entry.text)).toEqual([
+      'Compaction requested. It runs before the next model request; the report arrives with that request.',
+      'Compaction requested. It runs before the next model request; the report arrives with that request.',
+    ])
+    expect(compact.compactIfNeeded).not.toHaveBeenCalled()
+    await boundary()
+    expect(compact.compactIfNeeded).toHaveBeenCalledTimes(2)
+    expect(inject).toHaveBeenCalledTimes(2)
+    const notice = inject.mock.calls[0]?.[0]
+    expect(notice?.source).toEqual({ kind: 'plugin', plugin: 'tool-compaction' })
+    expect(notice?.content[0]).toMatchObject({ type: 'text', text: '<system-reminder>\ncontext_compact: Compacted 4 older history items (~321 tokens) while retaining recent context.\n</system-reminder>' })
+    await boundary()
+    expect(compact.compactIfNeeded).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports a failed request to the model instead of losing it', async () => {
+    const { ctx, agent, boundary, compact, inject } = await planned()
+    compact.compactIfNeeded.mockRejectedValueOnce(new Error('engine offline'))
+    await ctx.tools.execute({ signal: new AbortController().signal, callId: CallId('composite'), name: 'composite', arguments: {}, agent })
+    await boundary()
+    const notice = inject.mock.calls[0]?.[0]
+    expect(notice?.content[0]?.type).toBe('text')
+    const report = notice?.content[0]
+    expect(String(report?.type === 'text' ? report.text : '')).toContain('Compaction request failed: engine offline')
+    await boundary()
+    expect(compact.compactIfNeeded).toHaveBeenCalledTimes(1)
   })
 })

@@ -136,6 +136,8 @@ export abstract class PtcRuntime extends Service {
 
   /** Whether this provider retains program memory across runs for the same stateOwner. */
   get retainsState(): boolean { return false }
+  /** Whether `run` accepts a `restricted` request; a provider without it rejects one instead of falling back to general execution. */
+  get supportsRestricted(): boolean { return false }
 
   /**
    * Emit state loss with this provider's identity, including when called through a Cordis service proxy.

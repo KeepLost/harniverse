@@ -104,6 +104,8 @@ Every MCP tool has two names: the raw MCP name (sent on the wire in `tools/call`
 - Reconnection is budgeted per outage: after `reconnect.maxAttempts` consecutive failures the server's tools are unregistered and reconnection stops until an HMR reload or Host restart. A connection that survives past `maxDelayMs` resets the budget, so an occasionally-crashing server recovers indefinitely while a crash-looping one — even with briefly successful connects — still exhausts the cap instead of restarting forever.
 - Reconnect states are user-visible in logs: reconnecting (warn, with attempt count and delay), recovered (info), final failure and disabled-loss (error). Disposal cancels any pending reconnect. With `reconnect.enabled: false`, a lost connection keeps tools registered but failing until a reload — the manual-recovery behavior.
 
+A public name is used verbatim only when it reads back unambiguously: a `__` in either part, a raw name that does not start with a letter or digit, a character the contract replaces, a name over 64 characters, or a raw name that already ends like an alias all get the identity hash, so distinct `(serverName, rawName)` pairs never share a public name. Every registered definition carries `providerId` (`mcp:<server id>`) and `operationId` (the raw name) as its stable identity, and a definition from a generation that was replaced or removed fails as stale before any call reaches the transport.
+
 ## Services consumed
 
 | Service | Usage |

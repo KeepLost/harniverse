@@ -18,6 +18,8 @@ preset 能拥有的是这份注册表的**呈现方式**。`ctx.tools.presentAs(
 
 一个 agent 只声明一次呈现方式。同一份组装里的第二次声明会被拒绝而不是合并：对「模型看到哪种形态」给出两个答案是矛盾，不是覆盖。
 
+`future` 是会话自有形态。该行立即声明工具方案模板——`development`（默认）、`investigation`、`cordis`、`native` 与 `chat`——把每个 Agent 的选择投影为 `hv` SDK（`tools:sdk` 系统段落与 `tools:sdk-navigation` 运行时上下文），并在组合了 Agent 预设名册时把方案作为创建选项 `toolPlan` 提供。它不等待 `ptcRuntime`：该行之下的作用域从第一刻起就在方案上，因此没有受限运行时的部署会让 Agent 没有任何可达工具，而启用工具的模板在 `agent/created` 处拒绝会话；只有 `chat` 不需要运行时。
+
 ## 模型体验
 
 间接生效，取决于它在 `dsh-tools` 中选择的投影：`code` 呈现 `run_code`、一份生成的 SDK 段，以及「只有 `run_code` 可被直接调用」这条规则，`native` 呈现每个工具的 schema。该选择同时决定了**什么可以执行**：在 `code` 下，注册表会把模型直呼其他任何工具名解析为 `UNKNOWN_TOOL`，因此这一行正是让「通告面」与「可调用面」对每个被它覆盖的 agent 保持一致的东西（[执行器塌缩 note](../../../.agents/notes/implemented/bug-fix/2026-08-07-code-mode-executor-collapse.md)）。
@@ -29,3 +31,4 @@ preset 能拥有的是这份注册表的**呈现方式**。`ctx.tools.presentAs(
 ## 已知限制与暂缓事项
 
 - **运行时仍在宿主平面** —— preset 可以选择 PTC，却无法自带它所需的运行时；未组装运行时的部署也就无法组装任何 PTC preset。
+- **`future` 为可选，其管理界面未在此交付** — 会话从默认模板或创建选项开始；在运行中的会话内更改方案（`applyToolPlan`）尚无 Web 编辑器，Headless 也无法选择方案，把新会话切换到 `future` 要等待这些以及长会话门禁。在方案上，外部 MCP 工具只能通过 SDK 到达，未声明 SDK 模块的提供方按一张进程内默认表分组。

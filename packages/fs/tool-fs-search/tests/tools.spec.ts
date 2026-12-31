@@ -19,7 +19,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { join, sep } from 'node:path'
 import { createUserMessage, CallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime, { TOOL_ABORTED_BEFORE_DISPATCH, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { TOOL_ABORTED_BEFORE_DISPATCH, type ToolExecutionResult, type ToolExecutionToken, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessCollectedOutputs, SubprocessHandle, SubprocessOutcome, SubprocessOutputRead, SubprocessOutputReader, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
@@ -296,6 +296,36 @@ async function setup(options: SetupOptions = {}) {
 const agent = (cwd?: string) => ({ session: { header: { id: 'session-1', ...cwd !== undefined ? { cwd } : {} } } })
 
 let callCounter = 0
+/**
+ * Run one call as a genuine nested dispatch: a composite tool's live
+ * execution token is the parent, the way `run_code` bridges a sub-call. A
+ * caller cannot declare itself nested by supplying any other value.
+ */
+async function nestedCall(
+  ctx: Context,
+  name: string,
+  args: unknown,
+  options: { agent?: object; signal?: AbortSignal } = {},
+): Promise<ToolExecutionResult> {
+  let inner: ToolExecutionResult | undefined
+  const composite = `composite-${++callCounter}`
+  ctx.tools.register({
+    name: composite,
+    description: 'Runs one tool as a nested dispatch.',
+    parameters: { type: 'object', properties: {} },
+    output: { schema: { type: 'string' }, render: () => [] },
+    async execute(_args: unknown, exec: ToolRunContext) {
+      inner = await call(ctx, name, args, { ...options, parent: exec.token })
+      return 'done'
+    },
+  })
+  const outer = await call(ctx, composite, {}, options)
+  if (outer.isError) throw new Error(outer.error.message)
+  /* v8 ignore next -- the composite sets `inner` before it settles successfully */
+  if (inner === undefined) throw new Error('nested call did not settle')
+  return inner
+}
+
 function call(
   ctx: Context,
   name: string,
@@ -1300,10 +1330,7 @@ describe('glob results', () => {
   it('keeps the full nested Code value without creating a top-level spill', async () => {
     const { ctx, subprocess, spill } = await setup({ config: { globMaxResults: 2 }, spill: true })
     subprocess.handler = () => runResult('a.ts\nb.ts\nc.ts\nd.ts\n')
-    const result = await call(ctx, 'glob', { pattern: '*.ts' }, {
-      agent: agent('/w'),
-      parent: Symbol('run_code') as ToolExecutionToken,
-    })
+    const result = await nestedCall(ctx, 'glob', { pattern: '*.ts' }, { agent: agent('/w') })
     if (result.isError) throw new Error('expected glob success')
     expect(result.value).toEqual({ root: '.', paths: ['a.ts', 'b.ts', 'c.ts', 'd.ts'] })
     expect(text(result)).toBe('a.ts\nb.ts\n\n(Showing 2 of 4 paths. The complete result could not be saved; narrow pattern or path to see more.)')
@@ -1451,10 +1478,7 @@ describe('grep results', () => {
   it('keeps every nested Code match in the value without creating a top-level spill', async () => {
     const { ctx, subprocess, spill } = await setup({ config: { grepMaxMatches: 1 }, spill: true })
     subprocess.handler = () => runResult(`${matchLine('a.ts', 1, 'one')}\n${matchLine('b.ts', 2, 'two')}\n`)
-    const result = await call(ctx, 'grep', { pattern: 'o' }, {
-      agent: agent('/w'),
-      parent: Symbol('run_code') as ToolExecutionToken,
-    })
+    const result = await nestedCall(ctx, 'grep', { pattern: 'o' }, { agent: agent('/w') })
     if (result.isError) throw new Error('expected grep success')
     expect(result.value).toEqual({
       matches: [
@@ -1590,10 +1614,7 @@ describe('incomplete results (the time budget)', () => {
     // A program that reads `matches` must never mistake a partial list for the complete result.
     const { ctx, subprocess } = await setup({ config: BUDGET_CONFIG })
     subprocess.handler = () => runResult({ chunks: [`${matchLine('a.ts', 1, 'one')}\n`], hang: true })
-    const result = await call(ctx, 'grep', { pattern: 'o' }, {
-      agent: agent('/w'),
-      parent: Symbol('run_code') as ToolExecutionToken,
-    })
+    const result = await nestedCall(ctx, 'grep', { pattern: 'o' }, { agent: agent('/w') })
     expect(result.isError).toBe(true)
     expect(result.error).toMatchObject({ info: { name: 'SearchError', code: 'SEARCH_INCOMPLETE' } })
     expect(text(result)).toContain('the 1 match it had found is a lower bound, not the complete result')
@@ -1830,10 +1851,7 @@ describe('presentation', () => {
   it('nested Code dispatch computes no meta, so presentResult falls back to the generic card', async () => {
     const { ctx, subprocess } = await setup()
     subprocess.handler = () => runResult(`${matchLine('a.ts', 1, 'one')}\n`)
-    const result = await call(ctx, 'grep', { pattern: 'o' }, {
-      agent: agent('/w'),
-      parent: Symbol('run_code') as ToolExecutionToken,
-    })
+    const result = await nestedCall(ctx, 'grep', { pattern: 'o' }, { agent: agent('/w') })
     if (result.isError) throw new Error('expected grep success')
     expect(result.meta).toBeUndefined()
     expect(presentGrepResult({ pattern: 'o' }, result)).toBeUndefined()

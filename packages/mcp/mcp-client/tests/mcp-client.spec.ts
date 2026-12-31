@@ -97,6 +97,13 @@ describe('publicToolName', () => {
     const b = publicToolName('srv', 'admin_reset')
     expect(a).toBe(publicToolName('srv', 'admin.reset'))
     expect(a).not.toBe(b)
+    expect(publicToolName('srv', a.slice('mcp__srv__'.length))).not.toBe(a)
+    expect(publicToolName('a__b', 'c')).not.toBe(publicToolName('a', 'b__c'))
+    expect(publicToolName('a_', 'b')).not.toBe(publicToolName('a', '_b'))
+    const names = ['class', 'Class', 'get-sum', 'get_sum', 'constructor', '__proto__', 'x'.repeat(100), 'x'.repeat(101)]
+    const aliases = names.map(raw => publicToolName('srv', raw))
+    expect(new Set(aliases).size).toBe(names.length)
+    for (const name of aliases) expect(name).toMatch(/^[A-Za-z0-9_-]{1,64}$/)
   })
 })
 
@@ -230,6 +237,12 @@ describe('syncTools', () => {
       .rejects.toThrow(/listed tool "dup" more than once/)
     // Nothing registered, previous generation untouched (it was empty).
     expect(ctx.tools.get('mcp__srv__dup')).toBeUndefined()
+  })
+
+  it('rejects invalid wire identifiers before registering any member', async () => {
+    const client = createMockClient([{ name: '', inputSchema: { type: 'object' } }])
+    await expect(syncTools(client as never, ctx, defaultOpts, new Map())).rejects.toThrow('invalid tool name')
+    expect(ctx.tools.schemas()).toEqual([])
   })
 
   it('keeps the previous generation when the fetch phase fails', async () => {

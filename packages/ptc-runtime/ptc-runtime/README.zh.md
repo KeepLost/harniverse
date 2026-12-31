@@ -82,6 +82,8 @@ binding-global 与 error-class 名称是语言可移植的：必须匹配 `[A-Za
 
 `PtcRunRequest` 携带程序、Host 绑定、取消和可选执行选择。`PtcRunSpec` 要求已解析的 cwd 和明确的数值或 null 截止选择。`PtcBindingNamespace` 声明程序全局对象与可选的类型化拒绝构造器。`PtcRunResult` 将输出／值、失败与 `PtcRunSandbox` 事实分开；确切字段与提供方义务见 [`src/types.ts`](src/types.ts)。
 
+`supportsRestricted` 报告 `run` 是否接受 `restricted` 请求：程序在受限单元中求值，只有声明的绑定与 `inspect`、数值型 `timeoutMs`，没有 cwd、状态或沙箱策略，`bootstrap` 是在程序前运行一次的可信 JavaScript。没有该单元的提供方拒绝此类请求，绝不回退到通用执行。在受限运行中，`PtcBindingFunction` 的第二个参数是本次运行的中止信号，在运行停止时被取消。
+
 ### 可移植标识符
 
 binding-global 与 error-class 名称是语言可移植的：必须匹配标识符子集 `[A-Za-z_][A-Za-z0-9_]*`（不含 JS 专有的 `$`）并通过 seam 导出的排除集，因此同一份 `bindings` 列表对每个后端都有效。本包导出每个后端都执行的约定——`PORTABLE_RESERVED_WORDS`（ECMAScript ∪ Python 保留字）、`RESERVED_BINDING_GLOBALS`（如 `console`、`__dsh_main__` 等后端拥有的 global）、`RESERVED_ERROR_MEMBERS` 与 `DUNDER_MEMBER`（error-member 排除）——因此 `$tools`、`lambda` 或 `__dsh_main__` 之类的名称会让 `run()` 在任何后端上作为 seam 误用而 reject。确切集合见 `src/index.ts`。

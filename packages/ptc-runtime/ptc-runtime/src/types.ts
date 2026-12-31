@@ -26,10 +26,16 @@ export type PtcProgramFormat = 'function-body' | 'repl' | 'script'
  * byte cap applies to a binding resolution. A rejection of this function
  * surfaces inside the program as a rejection of the corresponding call.
  */
-export type PtcBindingFunction = (args: unknown) => Promise<PtcJsonValue>
+export type PtcBindingFunction = (args: unknown, signal?: AbortSignal) => Promise<PtcJsonValue>
 
 /** A lossless JSON value transferable through the dependency-light Service Definition. */
 export type PtcJsonValue = null | boolean | number | string | PtcJsonValue[] | { [key: string]: PtcJsonValue }
+
+/** What a restricted run adds to a request. */
+export interface PtcRestrictedRun {
+  /** Trusted JavaScript run once in the guest before the program; it may install globals over the declared bindings. */
+  bootstrap?: string
+}
 
 /**
  * Program-visible typed rejection for one binding namespace. The runtime
@@ -90,6 +96,16 @@ export interface PtcRunRequest {
    * becomes {@link PtcRunResult.value}.
    */
   program: string
+  /**
+   * Run inside a restricted evaluation unit: a fresh guest with only the
+   * declared bindings and `inspect`, no host globals, modules, files, network,
+   * or processes, and a deadline that includes binding and approval waits.
+   * `bootstrap` is trusted JavaScript the provider runs once in the guest
+   * before the program. A restricted run requires a numeric `timeoutMs` and
+   * ignores cwd, state, and sandbox policy; a provider without
+   * {@link PtcRuntime.supportsRestricted} rejects it rather than falling back.
+   */
+  restricted?: PtcRestrictedRun
   /** Discard the completion without JSON validation when true; omission preserves the completion value. */
   discardCompletion?: boolean
   /**

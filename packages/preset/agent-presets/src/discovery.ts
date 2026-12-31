@@ -182,5 +182,30 @@ export async function discoverPresets(roots: readonly PresetRoot[]): Promise<Age
       byId.set(preset.id, preset)
     }
   }
+  for (const preset of [...byId.values()]) {
+    const problem = extendsProblem(preset, byId)
+    if (problem === undefined) continue
+    byId.set(preset.id, { ...preset, broken: problem })
+  }
   return [...byId.values()]
+}
+
+/**
+ * Why a preset cannot mount the base it names: an absent or broken base, or a
+ * cycle. A base broken by its own `extends` is reported once it is marked, so
+ * the walk reads the map as it is being corrected.
+ */
+function extendsProblem(preset: AgentPreset, roster: ReadonlyMap<string, AgentPreset>): string | undefined {
+  if (preset.extends === undefined || preset.broken !== undefined) return undefined
+  const seen = new Set<string>([preset.id])
+  let cursor: AgentPreset = preset
+  while (cursor.extends !== undefined) {
+    const base = roster.get(cursor.extends)
+    if (base === undefined) return `it extends preset "${cursor.extends}", which is not on the roster`
+    if (base.broken !== undefined) return `it extends preset "${base.id}", which is broken: ${base.broken}`
+    if (seen.has(base.id)) return `its extends chain cycles through preset "${base.id}"`
+    seen.add(base.id)
+    cursor = base
+  }
+  return undefined
 }

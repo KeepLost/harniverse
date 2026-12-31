@@ -68,6 +68,12 @@ const INVALID_NAME_CHARS = /[^A-Za-z0-9_-]/g
 /** Hex chars of the SHA-256 identity hash appended on lossy normalization. */
 const HASH_LENGTH = 12
 
+/** A raw name that reads back unambiguously after the `mcp__<server>__` prefix: no leading underscore and no replaced character. */
+const WIRE_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
+
+/** The `_<12 hex>` tail {@link publicToolName} appends to a name it had to change. */
+const ALIAS_SUFFIX = new RegExp(`_[0-9a-f]{${HASH_LENGTH}}$`)
+
 /** Raw result record: the bridge owns JSON-value validation after transport. */
 export const RawCallToolResultSchema = z.record(z.string(), z.unknown())
 
@@ -130,6 +136,11 @@ export async function listToolDescriptors(
     const response = await listToolsUncached(client, cursor)
     if (!isCurrent()) return descriptors
     for (const tool of response.tools) {
+      // The wire name becomes the member's stable identity and part of its
+      // model-facing alias; anything but a non-empty string is unusable.
+      if (typeof tool.name !== 'string' || tool.name.length === 0 || tool.name.includes('\u0001')) {
+        throw new Error(`mcp-client(${serverName}): server listed an invalid tool name ${JSON.stringify(tool.name)}`)
+      }
       if (descriptors.some(descriptor => descriptor.rawName === tool.name)) {
         throw new Error(
           `mcp-client(${serverName}): server listed tool "${tool.name}" more than once — invalid tool list`,
@@ -164,17 +175,23 @@ export type McpToolCall = (
  * @param serverName - server namespace used in the public tool name.
  * @param descriptor - the advertised tool to project.
  * @param call - raw `tools/call` route owned by the live connection.
+ * @param providerId - the configured server's identity when it differs from `serverName`; a registrar publishing under an alias passes it.
  * @returns the complete tool definition with normalized MCP result mapping.
  */
 export function descriptorToDefinition(
   serverName: string,
   descriptor: McpToolDescriptor,
   call: McpToolCall,
+  providerId: string = serverName,
 ): ToolDefinition {
   return {
     name: publicToolName(serverName, descriptor.rawName),
     description: descriptor.description,
     parameters: descriptor.inputSchema,
+    // The stable identity a session's tool plan keys a member setting on: the
+    // configured server and the server's own tool name, never the public alias.
+    providerId: `mcp:${providerId}`,
+    operationId: descriptor.rawName,
     output: createOutput(descriptor.rawName, descriptor.outputSchema),
     execute: async (args, exec) => {
       if (descriptor.taskRequired) {
@@ -231,7 +248,12 @@ function callToolUncached(
 export function publicToolName(serverName: string, rawName: string): string {
   const joined = `mcp__${serverName}__${rawName}`
   const normalized = joined.replace(INVALID_NAME_CHARS, '_')
-  if (normalized === joined && normalized.length <= MAX_PUBLIC_NAME_LENGTH) return normalized
+  // Verbatim only when the joined name reads back unambiguously: a `__` in
+  // either part would let a different (serverName, rawName) pair spell the
+  // same name, and a raw name that already ends like an alias would collide
+  // with that alias.
+  const ambiguous = /__$/.test(serverName) || serverName.includes('__') || !WIRE_NAME.test(rawName) || rawName.includes('__') || ALIAS_SUFFIX.test(rawName)
+  if (!ambiguous && normalized === joined && normalized.length <= MAX_PUBLIC_NAME_LENGTH) return normalized
   const hash = createHash('sha256').update(`${serverName}\0${rawName}`).digest('hex').slice(0, HASH_LENGTH)
   return `${normalized.slice(0, MAX_PUBLIC_NAME_LENGTH - HASH_LENGTH - 1)}_${hash}`
 }
@@ -278,9 +300,13 @@ export async function syncTools(
   // identity hash never collapses two raw names) is already enforced by the drain.
   const descriptors = await listToolDescriptors(client, opts.serverName, isCurrent)
   if (!isCurrent()) return previous
+  // A definition outlives its registration only in a caller's hands; once the
+  // generation is swapped out, calling it must fail before any transport.
+  const generation = { live: true }
   const definitions = new Map<string, ToolDefinition>()
   for (const descriptor of descriptors) {
     const definition = descriptorToDefinition(opts.serverName, descriptor, async (rawName, args, exec) => {
+      if (!generation.live) throw new Error(`tool "${descriptor.rawName}" is stale: the server replaced or removed it; read the current listing`)
       const waiting = authorize()
       if (waiting !== undefined) throw waiting
       try {
@@ -299,13 +325,15 @@ export async function syncTools(
   const disposers: ToolDisposers = new Map()
   try {
     for (const [publicName, definition] of definitions) {
-      disposers.set(publicName, ctx.tools.register(definition))
+      const dispose = ctx.tools.register(definition)
+      disposers.set(publicName, () => { generation.live = false; dispose() })
     }
   } catch (error) {
     // A conflict on an `mcp__<serverName>__`-qualified name means a foreign
     // registration occupies this server's namespace. Roll back so the model
     // sees either the full generation or none of it — never a partial set.
     for (const dispose of disposers.values()) dispose()
+    generation.live = false
     ctx.logger.error(`mcp-client(${opts.serverName}): tool registration failed, no tools registered: ${String(error)}`)
     if (opts.registrationFailure === 'throw') throw error
     const empty: ToolDisposers = new Map()

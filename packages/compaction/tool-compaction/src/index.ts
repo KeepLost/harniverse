@@ -10,7 +10,10 @@ import {
   toolPairingBalancedAfter,
   toolPairingBalancedBefore,
 } from '@deepseek-ai/dsh-compaction'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Message } from '@deepseek-ai/dsh-llm'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-agent'
 import { deriveEventMessage, type Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-token-meter'
 import type {} from '@deepseek-ai/dsh-compaction'
@@ -206,16 +209,55 @@ export function resolveSpan(session: Session, from: number, to: number): Resolve
   }
 }
 
+/** Arguments of one compaction request, validated before it is queued or run. */
+interface CompactionRequest {
+  readonly reason?: string
+  readonly from?: number
+  readonly to?: number
+}
+
+/** Compaction requests programs submitted, by agent; each runs once at that agent's next request boundary. */
+const queued = new WeakMap<Agent, CompactionRequest[]>()
+
+/** Validate a span request the way the direct path does, before anything is queued. */
+function validateRequest(args: CompactionRequest): string | undefined {
+  const reason = args.reason?.trim() ?? ''
+  if (reason.length === 0) return 'context_compact reason must not be empty'
+  if ((args.from === undefined) !== (args.to === undefined)) return 'context_compact from and to must be provided together.'
+  return undefined
+}
+
+/**
+ * Run one validated request against the agent's history.
+ * @returns The report the model reads.
+ */
+async function compact(ctx: Context, agent: Agent, args: CompactionRequest, signal: AbortSignal): Promise<string> {
+  if (args.from === undefined && args.to === undefined) {
+    const result = await ctx.compaction.compactIfNeeded(agent, 'agent-request', signal)
+    return result === null
+      ? 'No compactable older history is available yet.'
+      : `Compacted ${result.shadowedSeqs.length} older history items (~${result.shadowedTokenCount} tokens) while retaining recent context.`
+  }
+  const resolved = resolveSpan(agent.session, args.from as number, args.to as number)
+  if ('error' in resolved) return resolved.error
+  const result = await ctx.compaction.compactRegion(resolved.start, resolved.end, agent, signal)
+  const retained = ctx.tokenMeter.measure(agent.session).totalTokens
+  return `Compacted positions ${resolved.startPosition}–${resolved.endPosition} `
+    + `(${result.shadowedSeqs.length} history items, ~${result.shadowedTokenCount} tokens); `
+    + `retained context is ~${retained} tokens`
+    + (resolved.snapped > 0 ? ` (${resolved.snapped} snapped position(s); boundaries keep tool calls paired)` : '')
+    + '. Positions shift after a compaction; read a new outline before the next explicit span.'
+}
+
 /** Register the active-agent compaction tool. */
 export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'context_compact',
-    description: 'Compact older conversation history while retaining recent context, replacing the compacted messages with a summary. Use after detailed prior context is no longer needed. Without from and to, policy keeps a recent tail and compacts everything before it; pass outline: true first to choose a span yourself.',
+    description: 'Compact older conversation history while retaining recent context, replacing the compacted messages with a summary. Use after detailed prior context is no longer needed. Without from and to, policy keeps a recent tail and compacts everything before it; pass outline: true first to choose a span yourself. From inside a program the request is accepted now and runs before the next model request; its report arrives then.',
     parameters: PARAMETERS,
     output: TEXT_OUTPUT,
     async execute(args, exec) {
       if (exec.agent === undefined) throw new Error('context_compact requires an active agent session')
-      if (exec.parent !== undefined) throw new Error('context_compact cannot run inside another tool')
       if (args.outline === true) {
         if (args.from !== undefined || args.to !== undefined) {
           throw new TypeError('context_compact outline lists positions and takes no from or to')
@@ -223,27 +265,45 @@ export function apply(ctx: Context): void {
         const outline = compactionOutline(exec.agent.session)
         return 'error' in outline ? outline.error : renderOutline(outline)
       }
-      const reason = args.reason?.trim() ?? ''
-      if (reason.length === 0) throw new TypeError('context_compact reason must not be empty')
-
-      if (args.from === undefined && args.to === undefined) {
-        const result = await ctx.compaction.compactIfNeeded(exec.agent, 'agent-request', exec.signal)
-        if (result === null) return 'No compactable older history is available yet.'
-        return `Compacted ${result.shadowedSeqs.length} older history items `
-          + `(~${result.shadowedTokenCount} tokens) while retaining recent context.`
-      }
-      if ((args.from === undefined) !== (args.to === undefined)) {
-        throw new TypeError('context_compact from and to must be provided together.')
-      }
-      const resolved = resolveSpan(exec.agent.session, args.from as number, args.to as number)
-      if ('error' in resolved) return resolved.error
-      const result = await ctx.compaction.compactRegion(resolved.start, resolved.end, exec.agent, exec.signal)
-      const retained = ctx.tokenMeter.measure(exec.agent.session).totalTokens
-      return `Compacted positions ${resolved.startPosition}–${resolved.endPosition} `
-        + `(${result.shadowedSeqs.length} history items, ~${result.shadowedTokenCount} tokens); `
-        + `retained context is ~${retained} tokens`
-        + (resolved.snapped > 0 ? ` (${resolved.snapped} snapped position(s); boundaries keep tool calls paired)` : '')
-        + '. Positions shift after a compaction; read a new outline before the next explicit span.'
+      const invalid = validateRequest(args)
+      if (invalid !== undefined) throw new TypeError(invalid)
+      if (exec.parent === undefined) return await compact(ctx, exec.agent, args, exec.signal)
+      // Inside a program the request cannot run now: the program's own result
+      // and sub-calls must settle first. A session on a tool plan queues it
+      // for the next request boundary; any other composition keeps refusing.
+      if (ctx.tools.selection(exec.agent) === undefined) throw new Error('context_compact cannot run inside another tool')
+      const requests = queued.get(exec.agent) ?? []
+      requests.push({
+        ...args.reason === undefined ? {} : { reason: args.reason },
+        ...args.from === undefined ? {} : { from: args.from },
+        ...args.to === undefined ? {} : { to: args.to },
+      })
+      queued.set(exec.agent, requests)
+      return 'Compaction requested. It runs before the next model request; the report arrives with that request.'
     },
   }))
+
+  // The one boundary where restructuring the conversation is safe: the outer
+  // program and its sub-calls have settled, and no request is in flight.
+  ctx.on('agent/request', async ({ agent, signal }, next) => {
+    const proposed = await next()
+    const requests = queued.get(agent)
+    if (requests === undefined || requests.length === 0) return proposed
+    queued.delete(agent)
+    for (const args of requests) {
+      signal.throwIfAborted()
+      let report: string
+      try {
+        report = await compact(ctx, agent, args, signal)
+      } catch (error: unknown) {
+        if (signal.aborted) throw error
+        report = `Compaction request failed: ${error instanceof Error ? error.message : String(error)}`
+      }
+      agent.inject(createUserMessage({
+        content: [{ type: 'text', text: `<system-reminder>\ncontext_compact: ${report}\n</system-reminder>` }],
+        source: { kind: 'plugin', plugin: name },
+      }))
+    }
+    return proposed
+  })
 }

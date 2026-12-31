@@ -1,0 +1,13 @@
+# The `future` agent preset: the standard composition, with tools reached
+# through the `hv` SDK and a session-owned tool plan.
+#
+# Every row of `standard` mounts unchanged through `extends`; this file adds
+# one row. `tool-presentation` in `future` mode declares the tool plan
+# templates, installs the `hv` navigation projection, and offers the plan as
+# a creation choice. Which tools a session may call is decided by its own
+# copied selection (a `tools/plan` session event), never by this file, so
+# editing a template or a session's copy never edits the other.
+- id: tool-presentation
+  name: '@deepseek-ai/dsh-agent-tool-presentation'
+  config:
+    mode: future

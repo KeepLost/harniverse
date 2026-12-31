@@ -52,6 +52,8 @@ The creation header's `agentProfile` field is the sole authority for the Profile
 
 An existing Session cannot change Profile, including before its first turn. A caller that needs another tool set, prompt, hooks, or default permission creates another Session. This keeps Profile identity, durable history, and the model-visible composition aligned without a second mutable identity record.
 
+When the composition declares tool plan templates, a child that inherits its parent's composition copies the parent's committed selection at the creation window, so an investigation never widens into a development child by default; a child on a named preset starts on that preset's default template, which the registry applies on `agent/created`. See the [tool plan Agent Note](../../../.agents/notes/implemented/architecture/2026-12-31-session-tool-plans-and-restricted-ptc.md).
+
 ## Creation choices
 
 Some compositions need one decision more than a preset id: which external agent to drive, which runtime to run on. That decision belongs to the row that owns it. A row inside a preset calls `ctx.agentPresets.declareChoice` from its own context, naming a choice id, a label, the values it offers — each with `available` and, when it is refused, the reason — and the `apply` that records the person's pick for one agent where the row reads it back. The roster files the choice under that preset's standing scope and offers it for that preset alone: `choices(id)` ensures the mount, reads every value afresh so that what a picker offers follows the host, and answers in declaration order. A creation request carries its picks by choice id; the agent factory's `setup` hands them to `applyChoices` after `mount()`, where a refused pick rolls the creation back. [`acp/agent-acp`](../../acp/agent-acp/README.md#the-agent-a-session-runs) declares one today.
@@ -104,6 +106,8 @@ Every read failure degrades to no metadata — absent, malformed, wrongly typed,
 | `includeUserRoot` | `true` | Append `<dshHome>/.agent-presets` as a `user` root, after every configured root |
 
 An absent root supplies no presets rather than failing: the user root does not exist until the first locally authored preset, and naming a default no root supplies already fails loud at resolution.
+
+`preset.yml` may also name `extends: <preset id>`. The base's composition file is what mounts; each of the extending preset's own rows — a complete, valid row — replaces the base row of the same id at any group depth, or inserts after the base rows. A base that is missing, broken, or reached through a cycle marks the extending preset broken instead of mounting a partial composition, and an edit to any file on the chain starts the next generation. The shipped `future` preset extends `standard` this way and adds one row.
 
 ### The writable root is this package's, the shipped root is the app's
 

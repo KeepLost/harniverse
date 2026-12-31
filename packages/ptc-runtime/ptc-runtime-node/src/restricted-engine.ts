@@ -1,0 +1,175 @@
+/**
+ * The restricted evaluation unit's host side: a worker thread running one
+ * QuickJS context per program. The host owns the deadline, the abort signal,
+ * and every binding; stopping a run terminates the thread, which is what
+ * makes a busy loop, a leaked promise, or a half-finished call impossible to
+ * carry into the next run. A thread that finished a program normally is
+ * reused; one that was stopped is dropped.
+ * @module @deepseek-ai/dsh-ptc-runtime-node/src/restricted-engine
+ */
+
+import { stripTypeScriptTypes } from 'node:module'
+import { Worker } from 'node:worker_threads'
+import type { PtcBindingFunction, PtcBindingNamespace, PtcJsonValue, PtcOutput, PtcRunFailure, PtcRunResult, PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
+import type { RestrictedHostMessage, RestrictedWorkerMessage } from './restricted-worker.ts'
+import { UNDEFINED_COMPLETION } from './restricted-worker.ts'
+
+/** Resource limits of one guest, enforced by the QuickJS runtime and the host together. */
+export interface RestrictedLimits {
+  readonly memoryBytes: number
+  readonly stackBytes: number
+  readonly maxOutputBytes: number
+}
+
+/** One run in flight: its thread, its pending calls, and how it ends. */
+interface ActiveRun {
+  readonly worker: Worker
+  /** Aborts the run from the host side: disposal, the caller's signal, or the deadline. */
+  readonly controller: AbortController
+  readonly bindings: ReadonlyMap<string, PtcBindingFunction>
+  readonly result: Promise<PtcRunResult>
+  readonly calls: Set<AbortController>
+  text: string
+  done: boolean
+}
+
+const key = (global: string, member: string): string => `${global}\u0001${member}`
+const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error)
+const output = (run: ActiveRun): PtcOutput[] => run.text.length > 0 ? [{ type: 'text', text: run.text }] : []
+
+/**
+ * Host side of the restricted evaluation unit.
+ */
+export class RestrictedEngine {
+  private idle: Worker | undefined
+  private disposed = false
+  private readonly active = new Map<Worker, ActiveRun>()
+
+  constructor(
+    private readonly workerUrl: URL,
+    private readonly limits: RestrictedLimits,
+  ) {}
+
+  /**
+   * Run one program in the guest and resolve its completion.
+   * @param spec - A resolved request carrying `restricted`; `timeoutMs` must be numeric and `signal` is optional.
+   * @returns Inspect output, the JSON completion, or a structured failure.
+   */
+  run(spec: PtcRunSpec): Promise<PtcRunResult> {
+    if (this.disposed) return Promise.resolve({ output: [], error: { kind: 'worker-exit', message: 'restricted runtime is disposed' } })
+    let program: string
+    try {
+      // The program is an async function body: wrap before stripping so a
+      // top-level `return` is legal, and evaluate the stripped wrapper as is.
+      program = stripTypeScriptTypes(`(async () => {\n${spec.program}\n})()`, { mode: 'strip' })
+    } catch (error: unknown) {
+      return Promise.resolve({ output: [], error: { kind: 'exception', message: `restricted program is not erasable TypeScript: ${messageOf(error)}` } })
+    }
+    const errorClass = spec.bindings[0]?.errorClass
+    const worker = this.idle ?? new Worker(this.workerUrl)
+    this.idle = undefined
+    const controller = new AbortController()
+    const signal = spec.signal === undefined ? controller.signal : AbortSignal.any([spec.signal, controller.signal])
+    const settled = Promise.withResolvers<PtcRunResult>()
+    const run: ActiveRun = { worker, controller, bindings: index(spec.bindings), result: settled.promise, calls: new Set(), text: '', done: false }
+    this.active.set(worker, run)
+    const deliver = (reply: RestrictedHostMessage): void => { if (!run.done) worker.postMessage(reply) }
+    const finish = (outcome: PtcRunResult, reuse: boolean): void => {
+      if (run.done) return
+      run.done = true
+      clearTimeout(timer)
+      signal.removeEventListener('abort', onAbort)
+      worker.off('message', onMessage)
+      worker.off('error', onError)
+      worker.off('exit', onExit)
+      for (const call of run.calls) call.abort()
+      run.calls.clear()
+      this.active.delete(worker)
+      if (reuse && !this.disposed) this.idle = worker
+      else void worker.terminate()
+      settled.resolve(outcome)
+    }
+    const stop = (error: PtcRunFailure): void =>{  finish({ output: output(run), error }, false) }
+    const onAbort = (): void =>{  stop({ kind: 'abort', message: `restricted program aborted: ${String(signal.reason)}` }) }
+    const onError = (error: Error): void =>{  stop({ kind: 'worker-exit', message: `restricted guest failed: ${error.message}` }) }
+    const onExit = (code: number): void =>{  stop({ kind: 'worker-exit', message: `restricted guest exited with code ${code} before the program settled` }) }
+    const onMessage = (message: RestrictedWorkerMessage): void => {
+      if (message.type === 'inspect') {
+        run.text += message.text
+        return
+      }
+      if (message.type === 'call') {
+        const call = new AbortController()
+        run.calls.add(call)
+        const fn = run.bindings.get(key(message.space, message.name))
+        const invoked = fn === undefined
+          ? Promise.reject(new Error(`no binding ${message.space}.${message.name}`))
+          : Promise.resolve().then(() => fn(message.args, call.signal))
+        const settle = (reply: RestrictedHostMessage): void => {
+          run.calls.delete(call)
+          deliver(reply)
+        }
+        void invoked.then(
+          (value) =>{  settle({ type: 'settle', id: message.id, ok: true, value }) },
+          (error: unknown) =>{  settle({ type: 'settle', id: message.id, ok: false, error: { message: messageOf(error) } }) },
+        )
+        return
+      }
+      if (!message.ok) {
+        stop({ kind: message.error?.name === 'OutputLimitError' ? 'output-limit' : 'exception', message: message.error?.message ?? 'restricted program failed' })
+        return
+      }
+      if (message.value === UNDEFINED_COMPLETION || message.value === undefined) {
+        finish({ output: output(run) }, true)
+        return
+      }
+      try {
+        const value = JSON.parse(message.value) as PtcJsonValue
+        finish({ output: output(run), value }, true)
+      } catch {
+        stop({ kind: 'invalid-output', message: 'restricted program returned a value that is not lossless JSON' })
+      }
+    }
+    const budget = spec.timeoutMs
+    if (budget === null) return Promise.resolve({ output: [], error: { kind: 'exception', message: 'restricted program requires a numeric timeoutMs' } })
+    const timer = setTimeout(
+      () =>{  stop({ kind: 'timeout', message: `restricted program exceeded its ${String(budget)} ms budget` }) },
+      budget,
+    )
+    signal.addEventListener('abort', onAbort, { once: true })
+    worker.on('message', onMessage)
+    worker.once('error', onError)
+    worker.once('exit', onExit)
+    worker.postMessage({
+      type: 'run',
+      program,
+      ...spec.restricted?.bootstrap === undefined ? {} : { bootstrap: spec.restricted.bootstrap },
+      namespaces: spec.bindings.map(namespace => ({ global: namespace.global, members: Object.keys(namespace.functions) })),
+      ...errorClass === undefined ? {} : { errorClass },
+      memoryBytes: this.limits.memoryBytes,
+      stackBytes: this.limits.stackBytes,
+      maxOutputBytes: this.limits.maxOutputBytes,
+    } satisfies RestrictedHostMessage)
+    if (signal.aborted) onAbort()
+    return run.result
+  }
+
+  /** Stop every run in flight with an abort and end every thread; later runs fail fast. */
+  async dispose(): Promise<void> {
+    this.disposed = true
+    const idle = this.idle
+    this.idle = undefined
+    for (const run of [...this.active.values()]) {
+      run.controller.abort(new Error('restricted runtime disposed'))
+      await run.result
+    }
+    if (idle !== undefined) await idle.terminate()
+  }
+}
+
+/** Bindings by namespace and member. */
+function index(bindings: readonly PtcBindingNamespace[]): ReadonlyMap<string, PtcBindingFunction> {
+  return new Map(bindings.flatMap(
+    namespace => Object.entries(namespace.functions).map(([member, fn]) => [key(namespace.global, member), fn]),
+  ))
+}

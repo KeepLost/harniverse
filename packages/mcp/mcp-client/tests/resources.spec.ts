@@ -9,10 +9,11 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import SystemPrompt, { renderContextSnapshot, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { jsonSchemaToTs } from '@deepseek-ai/dsh-tools'
 import McpResources from '@deepseek-ai/dsh-mcp-resources'
 import { CallId } from '@deepseek-ai/dsh-llm'
 import { apply } from '@deepseek-ai/dsh-mcp-client/src/index.ts'
+import { publicToolName } from '../src/tools.ts'
 import type { Config } from '@deepseek-ai/dsh-mcp-client'
 
 const resourceServerPath = fileURLToPath(new URL('./resource-fixture-server.ts', import.meta.url))
@@ -43,6 +44,26 @@ afterAll(async () => {
 })
 
 describe('MCP instructions and resources through a real stdio server', () => {
+  it('projects and calls the original draft-07 contract over stdio', async () => {
+    const name = publicToolName('res', 'Crate.lookup')
+    const tool = ctx.tools.get(name)!
+    const original = structuredClone(tool.parameters)
+    expect(original).toHaveProperty('$schema', 'http://json-schema.org/draft-07/schema#')
+    const signature = jsonSchemaToTs(tool.parameters)
+    expect(signature).toContain('crateRef: string;')
+    expect(signature).toContain('seal: "dispatch" | "receipt";')
+    expect(signature).toContain('options?: {')
+    expect(signature).toContain('trace: string | boolean;')
+    expect(tool.parameters).toEqual(original)
+    expect(tool).toMatchObject({ providerId: 'mcp:res', operationId: 'Crate.lookup' })
+    const args = { crateRef: 'CN-44', seal: 'receipt', options: { trace: true } }
+    const invoke = (input: unknown) => ctx.tools.execute({
+      name, arguments: input, callId: CallId('crate'), signal: new AbortController().signal,
+    })
+    expect(await invoke(args)).toMatchObject({ isError: false, value: { content: [{ text: JSON.stringify(args) }] } })
+    expect((await invoke({ ...args, seal: 'invalid' })).isError).toBe(true)
+  })
+
   it('publishes the attributed server instructions verbatim in the runtime context, outside the system prompt', async () => {
     const assembly = await ctx.systemPrompt.assemble()
     expect(renderPrompt(assembly)).not.toContain('MCP')

@@ -20,7 +20,8 @@ import type { EscalationApprover, SandboxExecutionPolicy } from '@deepseek-ai/ds
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool, parameterSchemaSpecToJsonSchema } from './schema.ts'
 import type { ParameterSchemaSpec } from './schema.ts'
-import { TOOL_ABORTED, TOOL_RUNTIME_SCHEDULER, ToolArgsError } from './index.ts'
+import { navigation } from './navigation.ts'
+import { TOOL_ABORTED, TOOL_RUNTIME_SCHEDULER, ToolArgsError, ToolContextUnavailableError } from './index.ts'
 import type { CodeDispatchLog, ToolDefinition, ToolExecution, ToolExecutionFailure, ToolExecutionResult, ToolRuntime, ToolRunContext } from './index.ts'
 import type {} from './types.ts'
 
@@ -258,7 +259,9 @@ export function retainedEnvironmentReminder(
     if (decision.kind !== 'enter') return decision
     const state = (agent as ProgramOwner)[retainedPrograms]?.get(RUN_CODE_NAME)
     const pending = state?.pending ?? agent.session.firstLiveSeq > 0
-    if (!pending || registry.get(RUN_CODE_NAME, agent) === undefined || peekRuntime()?.retainsState !== true) return decision
+    // A session on a tool plan runs every program in a fresh restricted guest, so it never has retained state to be reminded of.
+    const offersRetained = registry.get(RUN_CODE_NAME, agent) !== undefined && peekRuntime()?.retainsState === true
+    if (!pending || registry.selection(agent) !== undefined || !offersRetained) return decision
     const message = stateResetMessage(agent, RUN_CODE_NAME)
     retainedProgram(agent, RUN_CODE_NAME, true).proposed = message.id
     return { ...decision, messages: [...decision.messages, message] }
@@ -427,10 +430,21 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
         throw new Error('invalid description: expected a non-empty string')
       }
       const runtime = requireRuntime()
+      // A session on a tool plan reaches its tools only through the SDK inside
+      // a restricted guest: no retained state, no sandbox escalation, and no
+      // fallback to general execution when the runtime has no such unit.
+      const planAgent = exec.agent
+      const restricted = planAgent !== undefined && registry.selection(planAgent) !== undefined
+      if (restricted && !runtime.supportsRestricted) {
+        throw new ToolContextUnavailableError('dsh-tools: this session runs on a tool plan, which needs a PTC runtime with a restricted evaluation unit (load @deepseek-ai/dsh-ptc-runtime-node)')
+      }
       // The schema omits a control without its runtime descriptor; reject it
       // before any pairing check, approval, or program runs.
-      if (runtime.sandboxMode === undefined && (args.sandbox_permissions !== undefined || args.justification !== undefined)) {
-        throw new ToolArgsError(['sandbox_permissions and justification are not available for this PTC runtime'])
+      const asksEscalation = args.sandbox_permissions !== undefined || args.justification !== undefined
+      if ((runtime.sandboxMode === undefined || restricted) && asksEscalation) {
+        throw new ToolArgsError([restricted
+          ? 'sandbox_permissions and justification are not available to a session on a tool plan: the program runs in a restricted guest with exactly the tools the session enables'
+          : 'sandbox_permissions and justification are not available for this PTC runtime'])
       }
       validateEscalationArgs(args.sandbox_permissions, args.justification)
       if (args.timeoutMs !== undefined && runtime.timeout === undefined) {
@@ -446,7 +460,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
       // escalation.
       let policy: SandboxExecutionPolicy | undefined
       let releaseExecutionMode: (() => void) | undefined
-      const sandboxPolicy = runtime.sandboxMode === undefined ? undefined : requireSandboxPolicy()
+      const sandboxPolicy = runtime.sandboxMode === undefined || restricted ? undefined : requireSandboxPolicy()
       if (sandboxPolicy !== undefined) {
         const session = exec.agent === undefined ? {} : { session: exec.agent.session }
         const standing = sandboxPolicy.resolve(session)
@@ -763,7 +777,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
         try {
           // An escalated program runs in a separate temporary environment: it
           // neither reads nor writes the retained one's variables.
-          if (runtime.retainsState && exec.agent !== undefined && !escalated) {
+          if (!restricted && runtime.retainsState && exec.agent !== undefined && !escalated) {
             const agent = exec.agent
             const state = retainedProgram(agent, RUN_CODE_NAME, false)
             // Cordis can wrap service returns repeatedly; cleanup belongs to the original provider.
@@ -782,6 +796,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
             program: args.code,
             discardCompletion: true,
             ...(runtime.retainsState && exec.agent !== undefined && !escalated ? { stateOwner: exec.agent } : {}),
+            ...restricted ? { restricted: { bootstrap: navigation(registry.entries(planAgent)).setup } } : {},
             bindings: [{
               global: 'tools',
               functions,
@@ -789,7 +804,8 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
             }],
             signal: runController.signal,
             ...policy !== undefined ? { sandboxPolicy: policy } : {},
-            ...args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {},
+            ...args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs }
+              : restricted && runtime.timeout !== undefined ? { timeoutMs: runtime.timeout.defaultMs } : {},
           }))
         } finally {
           // Abort sub-dispatches and drain every in-flight dispatch before

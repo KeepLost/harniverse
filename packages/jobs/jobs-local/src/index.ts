@@ -40,6 +40,30 @@ import { TerminalReplayNormalizer } from './normalize.ts'
 /** Timeout code that distinguishes a bounded wait from caller cancellation. */
 export const TASK_WAIT_TIMEOUT = 'TASK_WAIT_TIMEOUT'
 
+/**
+ * Per-kind id counters keyed by the owning session, for the whole process. A
+ * job id names one job for good: when this registry is re-created, or the
+ * agent re-created on resume, the session's sequence continues instead of reissuing
+ * `bash-1`, so a reference held from the earlier registry never reaches a
+ * job that owner started since. Unowned work counts per registry; a stale id
+ * can at most alias unowned work, which every caller may already read. Ids
+ * restart only with the process; see the package README for that boundary.
+ */
+const issued = new Map<string, Map<string, number>>()
+
+function nextCount(owner: { readonly id: string }, kind: string, floor: number): number {
+  let counts = issued.get(owner.id)
+  if (counts === undefined) {
+    counts = new Map()
+    issued.set(owner.id, counts)
+  }
+  // Above both the owner's earlier ids and this registry's own sequence, so
+  // no two live records of one registry ever share an id.
+  const count = Math.max(counts.get(kind) ?? 0, floor) + 1
+  counts.set(kind, count)
+  return count
+}
+
 /** Default maximum number of active jobs in one exact-owner bucket. */
 const DEFAULT_MAX_CONCURRENT_TASKS_PER_OWNER = 10
 
@@ -314,6 +338,7 @@ export class LocalJobRegistry extends JobRegistry {
   /** Schemastery-defaulted follow-ring capacity in bytes. */
   private readonly followRingBytes: number
   private store = new Map<JobId, TrackedTask>()
+  /** The highest id this registry issued per kind, owned or not, so its own records never share an id. */
   private counters = new Map<string, number>()
   /**
    * Surfaces and listeners layered by the scope that registered them, in the
@@ -395,7 +420,9 @@ export class LocalJobRegistry extends JobRegistry {
     }
 
     const hooks = spec.run()
-    const count = (this.counters.get(spec.kind) ?? 0) + 1
+    // Unowned work is never referenced from a session, so it counts per registry.
+    const floor = this.counters.get(spec.kind) ?? 0
+    const count = spec.owner === undefined ? floor + 1 : nextCount(spec.owner, spec.kind, floor)
     this.counters.set(spec.kind, count)
     const id = JobId(`${spec.kind}-${count}`)
 

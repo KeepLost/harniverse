@@ -63,7 +63,7 @@ describe('the tool-presentation row', () => {
   it('declares the services it uses without holding a code runtime hostage', () => {
     // A `native` row must mount where no runtime is composed, so the wait is
     // conditional inside apply rather than static metadata.
-    expect(inject).toEqual(['tools'])
+    expect(inject).toEqual(['tools', 'systemPrompt'])
   })
 
   it('gives its own agent PTC and leaves the rest native', async () => {

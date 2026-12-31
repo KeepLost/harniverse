@@ -8,6 +8,7 @@ import { agentEvents } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
+import { createScope } from '@deepseek-ai/dsh-scope'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 
 /**
@@ -69,6 +70,27 @@ function emitTurnStopping(ctx: Context, agent: Agent): void {
 }
 
 describe('tool-todo automatic continuation edges', () => {
+  it('never continues a session whose tool plan disables todo_write, and continues one that enables it', async () => {
+    const adapter = new MockAdapter([])
+    const ctx = await harness(adapter, { autoContinueIncomplete: true })
+    const plan = async (agent: Agent, native: string[]): Promise<void> => {
+      await ctx.plugin(Object.assign((inner: Context) => {
+        createScope(inner, agent).ctx.tools.presentPlans([{ id: 'test', native, requiresRuntime: false }])
+      }, { inject: ['tools'] }))
+      ctx.tools.initializeToolPlan(agent, 'test')
+    }
+    for (const [enabled, expected] of [[[], 0], [['todo_write'], 1]] as const) {
+      const session = Session.create(SessionId(`plan-${enabled.length}`))
+      const followup = vi.fn()
+      const agent = fakeAgent(session, [], followup)
+      ctx.agents.register(agent)
+      await plan(agent, [...enabled])
+      emitTodoWrite(ctx, session, [{ content: 'a', status: 'pending' }])
+      emitTurnStopping(ctx, agent)
+      expect(followup).toHaveBeenCalledTimes(expected)
+    }
+  })
+
   it('apply() defaults autoContinueIncomplete to false and registers no continuation listeners', async () => {
     const ctx = new Context()
     await mountAgentLoopTestDependencies(ctx)

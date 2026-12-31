@@ -28,6 +28,7 @@ import type {} from '@deepseek-ai/dsh-supervision'
 // keeps its model-facing rows on the host plane, where the child already sees
 // them through the tool registry's global layer.
 import type {} from '@deepseek-ai/dsh-agent-presets'
+import { scopeOf } from '@deepseek-ai/dsh-scope'
 import type { ScopeKey } from '@deepseek-ai/dsh-scope'
 import { delegationDepthOf } from './depth.ts'
 
@@ -192,6 +193,16 @@ export function applyChildComposition(
     throw new Error('subagent: the delegation named a preset, which the agent-presets roster resolved; that roster is no longer composed')
   } else {
     presets.joinStanding(childCtx, composition.standing)
+  }
+  // A child composed under tool plan templates starts on its own copy: of the
+  // parent's selection when it inherits the parent's composition, so an
+  // investigation never widens into a development child by default; of the
+  // named preset's default template when the delegation named a preset, which
+  // the preset's own session-start applies.
+  const child = scopeOf(childCtx)
+  if (child !== undefined && composition.standing === undefined && childCtx.tools.plans(child) !== undefined
+    && childCtx.tools.selection(parent) !== undefined) {
+    childCtx.tools.initializeToolPlan(child as Agent, { copyFrom: parent })
   }
   // Order 120: after the sandbox:policy (110) and approval:policy (115) sentences.
   childCtx.systemPrompt.context({ name: 'subagent:delegation', order: 120, text: SUBAGENT_DELEGATION_CONTEXT })

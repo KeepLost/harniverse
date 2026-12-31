@@ -243,6 +243,9 @@ export function apply(ctx: Context, config: Config): void {
       }
     })
     ctx.on('agent/turn-stopping', ({ agent }) => {
+      // A session on a tool plan that disables todo_write cannot act on the
+      // list, so an open list never restarts it; the list stays readable.
+      if (ctx.tools.selection(agent) !== undefined && ctx.tools.get('todo_write', agent) === undefined) return
       const state = stateFor(agent)
       if (!state.initialized) {
         const latestTodo = agent.session.latestEvent(['todo/write'])

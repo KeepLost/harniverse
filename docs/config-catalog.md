@@ -289,7 +289,7 @@ export interface PresetRoot {
 export type PresetTrust = 'system' | 'user'
 ```
 
-Source: [`packages/preset/agent-presets/src/preset.ts:56`](../packages/preset/agent-presets/src/preset.ts)
+Source: [`packages/preset/agent-presets/src/preset.ts:63`](../packages/preset/agent-presets/src/preset.ts)
 
 <a id="deepseek-aidsh-agent-spine-demo"></a>
 
@@ -389,25 +389,27 @@ Source: [`packages/examples/agent-spine-demo/src/index.ts:94`](../packages/examp
 
 ## `@deepseek-ai/dsh-agent-tool-presentation`
 
-Requires: `tools`
+Requires: `tools` · `systemPrompt`
 
 ```ts config-catalog
 /** Plugin config. */
 export interface Config {
   /**
    * The form this agent's model sees. `native` sends every visible schema,
-   * `code` sends only `run_code` plus a generated SDK, `both` sends both.
+   * `code` sends only `run_code` plus a generated SDK, `both` sends both,
+   * `future` reaches tools through the `hv` SDK under a session-owned tool
+   * plan (the deployment-wide `mode` of the tools row itself does not offer it).
    * Required rather than defaulted: the deployment default is what a preset
    * without this row already gets, so an omitted value would mean the row was
    * composed for nothing.
    */
-  mode: ToolPresentationMode
+  mode: ToolPresentationMode | 'future'
 }
 ```
 
 Depends on: [`ToolPresentationMode`](subsystems/tools.md)
 
-Source: [`packages/core/agent-tool-presentation/src/index.ts:38`](../packages/core/agent-tool-presentation/src/index.ts)
+Source: [`packages/core/agent-tool-presentation/src/index.ts:50`](../packages/core/agent-tool-presentation/src/index.ts)
 
 <a id="deepseek-aidsh-api-browser-controller"></a>
 
@@ -1639,7 +1641,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/jobs/jobs-local/src/index.ts:130`](../packages/jobs/jobs-local/src/index.ts)
+Source: [`packages/jobs/jobs-local/src/index.ts:154`](../packages/jobs/jobs-local/src/index.ts)
 
 <a id="deepseek-aidsh-llm-deepseek"></a>
 
@@ -2880,6 +2882,10 @@ export interface Config {
   stopGraceMs?: number
   /** Managed process termination and output-drain grace in milliseconds. */
   graceMs?: number
+  /** Memory a restricted program's guest may allocate, in bytes. */
+  restrictedMemoryBytes?: number
+  /** JavaScript stack a restricted program's guest may use, in bytes. */
+  restrictedStackBytes?: number
 }
 
 /** Deployment-owned worker invocation in the subprocess execution world. */
@@ -4964,7 +4970,7 @@ export interface Config {
 export type ToolPresentationMode = 'native' | 'code' | 'both'
 ```
 
-Source: [`packages/core/tools/src/index.ts:723`](../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:742`](../packages/core/tools/src/index.ts)
 
 <a id="deepseek-aidsh-typert-loader"></a>
 

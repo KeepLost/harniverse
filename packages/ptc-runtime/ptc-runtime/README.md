@@ -82,6 +82,8 @@ The exhaustive semantics live in the [PTC runtime subsystem reference](../../../
 
 `PtcRunRequest` carries the program, host bindings, cancellation and optional execution choices. `PtcRunSpec` requires the resolved cwd and an explicit numeric or null deadline choice. `PtcBindingNamespace` declares program globals and optional typed rejection constructors. `PtcRunResult` separates output/value, failure and `PtcRunSandbox` facts; exact fields and provider obligations live in [`src/types.ts`](src/types.ts).
 
+`supportsRestricted` reports whether `run` accepts a `restricted` request: a program evaluated in a restricted unit with only the declared bindings and `inspect`, a numeric `timeoutMs`, and no cwd, state, or sandbox policy, with `bootstrap` as trusted JavaScript run once before the program. A provider without the unit rejects such a request and never falls back to general execution. In a restricted run a `PtcBindingFunction` receives the run's abort signal as its second argument, cancelled when the run stops.
+
 ### Portable identifiers
 
 Binding-global and error-class names are language-portable: they must match the identifier subset `[A-Za-z_][A-Za-z0-9_]*` (no JS-only `$`) and clear the seam-exported exclusion sets, so one `bindings` list is valid against every backend. The package exports the contract every backend enforces — `PORTABLE_RESERVED_WORDS` (ECMAScript ∪ Python reserved words), `RESERVED_BINDING_GLOBALS` (backend-owned globals such as `console` and `__dsh_main__`), `RESERVED_ERROR_MEMBERS` and `DUNDER_MEMBER` (error-member exclusions) — so a name like `$tools`, `lambda`, or `__dsh_main__` makes `run()` reject as seam misuse on any backend. See `src/index.ts` for the exact sets.

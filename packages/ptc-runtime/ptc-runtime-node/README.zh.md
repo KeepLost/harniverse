@@ -123,6 +123,10 @@ Host 负责策略、截止时间、绑定查找和进程清理。子进程负责
 
 `createExecution()` 在提供方加载时一次性确定配置对应的语法、类型擦除、模型指导和进程生命周期。提供方处理执行准入与取消。统一的执行所有者创建临时进程，或在启用状态保留时复用所有者的进程；二者都由 `ProgramWorker` 负责启动、截止时间、绑定分派和清理。共用的子进程循环根据本次执行数据选择 `createProgramEvaluator()`；异步函数、REPL 和 Script 实现提供全局变量、求值与清理操作，与进程生命周期独立。
 
+### 受限程序
+
+`restricted` 在受限执行单元中运行程序：一个工作线程为每次运行创建一个 QuickJS 上下文并随该运行销毁，只暴露声明的绑定命名空间（无原型对象）、`inspect` 与绑定错误类——没有宿主全局、模块加载器、定时器或 I/O。程序是可擦除的 TypeScript 异步函数体，在宿主侧完成剥离。`restrictedMemoryBytes`（默认 256 MiB）与 `restrictedStackBytes`（默认 1 MiB）约束客户，`maxOutputBytes` 限制 `inspect` 输出，数值型 `timeoutMs`——省略时取 `timeoutMs` 默认值，`null` 被拒绝——包含绑定与审批等待。停止一次运行（截止、中止、销毁）会终止线程，因此忙循环不会卡住 Host，也没有状态、授权或迟到调用能跨运行存活；正常结束的线程被复用。结果携带 `output`（一个文本块，包含 `inspect` 打印的全部内容）与作为 `value` 的 JSON 完成值；失败为 `exception`、`timeout`、`abort`、`worker-exit`、`invalid-output` 或 `output-limit`。客户线程的 TypeScript 源码在 Node 的类型剥离下运行；构建产物 `lib/restricted-worker.js` 打包时将 QuickJS 保持为外部依赖。
+
 ### 启动与控制
 
 Host 擦除可擦除类型；需要启动进程时，在配置的执行世界中解析可执行文件与 bootstrap，通过 `ctx.sandbox` 等待 argv 限制准备完成，再通过 `ctx.subprocess` 启动。限制准备完成后会再次检查取消状态，因此提供方在取消后返回也无法启动程序。接管继承的控制通道后，子进程运行在 subprocess 缝的环境基底上：程序可见的 `process.env` 就是用户 shell 中的 harness 环境，凭据原样保留，只不含 `DSH_*` 名称和代理变量，因此程序读取或启动的任何东西都不会被脱敏。Windows ACL 初始化接收父进程各自的 `TEMP` 和 `TMP` 值以使用共享授权锁，然后在启动程序前将二者替换为私有目录。这些原生路径使嵌套进程创建和原生临时文件 API 仍可正常工作。Host 保留 `ELECTRON_RUN_AS_NODE` 供子进程启动使用，使桌面端可执行文件运行 Node bootstrap；bootstrap 在求值模型代码前删除该选择变量。堆上限通过 Node argv 传递；对打包的可执行文件，则由提供方构造的 `NODE_OPTIONS` 值覆盖环境中的同名值。

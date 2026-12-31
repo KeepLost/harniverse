@@ -31,6 +31,14 @@ tools:
 
 `SystemPrompt`：注册表通过 `ctx.systemPrompt.tools()` 自动将工具 schema 送入系统提示词组装。审批 seam 则在可用时使用（`ctx.get('approval')`，无静态注入）：未部署该 seam 时仍会将询问退化为拒绝，而无论是否存在该 seam，注册表都会保持活动。
 
+### 会话工具方案与 `hv` SDK
+
+组合可以用 `ctx.tools.presentPlans(templates)` 为其作用域声明工具方案模板；此后该作用域下的每个 Agent 都运行在一份会话自有的选择上，其他任何工具都不可达。`initializeToolPlan(agent, template?)` 在发布前赋予 Agent 选择——恢复或分叉会话记录的最近 `tools/plan` 事件、另一个 Agent 选择的副本（`{ copyFrom }`），或复制到新会话的模板——并在 `ctx.ptcRuntime` 没有受限执行单元时拒绝启用工具的模板。注册表在 `agent/created` 时为尚未获得选择的 Agent 应用它，因此那里的抛出会否决发布。`selection(agent)` 读取已提交的选择，`toolPlan(agent, draft?)` 预览已提交状态或一份草稿而不追加任何内容，`applyToolPlan(agent, draft)` 以对预览过的修订与已注册目录的串行比较并交换提交草稿（按 `changeId` 幂等），`entries(agent)` 列出已启用且已注册的工具供 SDK 投影使用。成员为 `disabled`、`demand`（通过 SDK 到达）或 `resident`（预先声明），并有独立的 `native` 标志同时接受直接调用；模板未命名的工具为禁用。
+
+对拥有选择的 Agent，`get`、`schemas` 与提示词装配只展示启用的成员加 `run_code`，请求头只携带 `run_code` 与 `native` 成员。只有当 `parent` 是本注册表为同一 Agent 仍在运行的执行签发的令牌时，调用才算嵌套。对非 native 成员的直接调用、命名禁用或不存在工具的调用，以及伪造的嵌套调用，都在 `tools/pre-execute`、审批与守卫之前解析为 `UNKNOWN_TOOL`。派发时注册表重新核对调用被准入时所依据的注册代与选择修订，因此在等待审批期间工具被重新绑定或方案被更改的调用会被拒绝。每次注册获得新的代；`ToolDefinition` 带可选的 `providerId` 与 `operationId`（成员设置所依据的稳定身份——MCP 服务器报告 `mcp:<server>` 及其自己的工具名）以及可选的 `sdk` 导航元数据。`tools/plan` 事件只记日志且为只增。
+
+`navigation(entries)` 把启用的工具从一个有序目录投影为 `hv` SDK：在客户中安装 `hv.<module>.<member>` 并扩展 `inspect` 以描述模块、成员与声明关联的引导脚本；包含使用指引与进程内常驻声明的系统段落；以及标记为 `interpolate: false` 的运行时上下文模块清单与外部提供方常驻声明。会话无法到达的关联目标被丢弃。在处于方案上的会话中，`run_code` 在运行时的受限执行单元中运行程序（`restricted: { bootstrap }`），没有保留状态也没有沙箱提权；没有该单元的运行时拒绝程序而不是回退。决策记录见[工具方案 Agent Note](../../../.agents/notes/implemented/architecture/2026-12-31-session-tool-plans-and-restricted-ptc.md)。
+
 ### 取消
 
 取消采用协作方式，并等待完全停稳。每次类型化调用都提供由调用方拥有的 `AbortSignal`；工具主体通过必填的只读 `exec.signal` 接收它，只有 `tools/execute` 包装层可以临时替换这个必填信号。注册表会在替换期间保留调用方取消，并且绝不会在已启动的同进程 Promise 尚未结算时提前返回。工具主体调用前发生的取消为 `ABORTED_BEFORE_DISPATCH`；工具主体被调用后发生的取消，只能将成功结果替换为 `ABORTED`。已开始的工具主体或 `tools/execute` 包装层在调用方取消后抛出 signal 的 reason，或不具备 `HarnessError` 身份、name 为 `AbortError` 的 `Error` 时，结果保留该 message 并携带 `ABORTED`，工具主体尚未开始时则为 `ABORTED_BEFORE_DISPATCH`；抛出的 reason 对象不带字符串 `message` 时（例如 Agent 取消原因），报告规范的 `tool call aborted` 消息，工具主体尚未开始时则为 `tool call aborted before dispatch`。拒绝、其他包装层失败、工具失败、后置策略失败或由超时机制产生的 `TOOL_TIMEOUT` 仍保留更具体的结果。入口处已中止的调用会实体化并冻结参数，随后跳过所有策略和分发阶段，只发布一个结果。每个异步工具都必须观测或转发该信号，并且只能在其负责的工作停止后结算。[工具取消 Agent Note](../../../.agents/notes/implemented/architecture/2026-07-19-cooperative-tool-cancellation.md) 规定完整约定和强制终止边界。

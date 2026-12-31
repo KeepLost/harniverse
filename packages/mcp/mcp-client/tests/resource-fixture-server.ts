@@ -7,6 +7,7 @@
 
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { z } from 'zod'
 
 const server = new McpServer(
   { name: 'resource-fixture-server', version: '1.0.0' },
@@ -20,6 +21,15 @@ server.registerTool('ping', {
   description: 'Answers pong.',
   inputSchema: {},
 }, async () => ({ content: [{ type: 'text', text: 'pong' }] }))
+
+server.registerTool('Crate.lookup', {
+  description: 'Read the requested seal.',
+  inputSchema: {
+    crateRef: z.string(),
+    seal: z.enum(['dispatch', 'receipt']),
+    options: z.object({ trace: z.union([z.string(), z.boolean()]) }).optional(),
+  },
+}, async args => ({ content: [{ type: 'text', text: JSON.stringify(args) }] }))
 
 server.resource('guide', 'docs://guide', async () => ({
   contents: [{ uri: 'docs://guide', mimeType: 'text/plain', text: 'Read this guide.' }],

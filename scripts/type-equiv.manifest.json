@@ -3015,6 +3015,41 @@
       "doc": "docs/subsystems/shortcuts.md",
       "symbol": "Shortcuts",
       "source": "packages/client/shortcuts/src/client/contract.ts"
+    },
+    {
+      "doc": "docs/subsystems/tools.md",
+      "symbol": "ToolPlanTemplate",
+      "source": "packages/core/tools/src/plan.ts"
+    },
+    {
+      "doc": "docs/subsystems/tools.md",
+      "symbol": "ToolPlanSelection",
+      "source": "packages/core/tools/src/plan.ts"
+    },
+    {
+      "doc": "docs/subsystems/tools.md",
+      "symbol": "ToolPlanDraft",
+      "source": "packages/core/tools/src/plan.ts"
+    },
+    {
+      "doc": "docs/subsystems/tools.md",
+      "symbol": "ToolPlanView",
+      "source": "packages/core/tools/src/plan.ts"
+    },
+    {
+      "doc": "docs/subsystems/tools.md",
+      "symbol": "ToolPlanMemberView",
+      "source": "packages/core/tools/src/plan.ts"
+    },
+    {
+      "doc": "docs/subsystems/tools.md",
+      "symbol": "NavigationEntry",
+      "source": "packages/core/tools/src/navigation.ts"
+    },
+    {
+      "doc": "docs/subsystems/tools.md",
+      "symbol": "ToolNavigation",
+      "source": "packages/core/tools/src/navigation.ts"
     }
   ]
 }

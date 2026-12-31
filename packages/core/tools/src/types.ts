@@ -7,6 +7,7 @@
 import type { CallId } from '@deepseek-ai/dsh-llm/brand'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
 import type { ToolUsage } from '@deepseek-ai/dsh-session/types'
+import type { ToolPlanEventData } from './plan.ts'
 
 /** Payload recorded when one nested PTC Tool dispatch starts. */
 export interface CodeDispatchStartEventData {
@@ -59,5 +60,18 @@ declare module '@deepseek-ai/dsh-session/types' {
      * construction.
      */
     'tool/code-dispatch': CodeDispatchEventData
+    /**
+     * One session's tool plan as committed: the monotonic `revision`, the
+     * `template` the selection was copied from (informational after the copy),
+     * the `changeId` that produced it (an import is `import:<template>`), and
+     * every `members` setting — tool `name`, `mode` (`disabled`, `demand`, or
+     * `resident`), and whether `native` direct calls are accepted. The log is
+     * the authority: a resumed or forked session restores its latest event
+     * and never re-appends it, and a template edited later does not reach it.
+     * Log-only: `deriveMessages()` ignores it; what the model saw is
+     * reconstructable because the registry enforces the selection the event
+     * records. Sessions composed without tool plan templates record none.
+     */
+    'tools/plan': ToolPlanEventData
   }
 }

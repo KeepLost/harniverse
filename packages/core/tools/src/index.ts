@@ -31,6 +31,10 @@ import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import { resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm/content'
 import { projectBindingSchema, renderToolsSdk } from './ts-types.ts'
 import type { ToolSdkSchema } from './ts-types.ts'
+import { defaultSdkModule, readPlanSelection, resolveMembers, templateMembers } from './plan.ts'
+import type { ToolPlanDraft, ToolPlanEventData, ToolPlanMember, ToolPlanMemberView, ToolPlanSelection, ToolPlanTemplate, ToolPlanView } from './plan.ts'
+import { navigation } from './navigation.ts'
+import type { NavigationEntry, ToolNavigation } from './navigation.ts'
 
 /**
  * Prompt order of the `code` collapse statement: after the persona and before
@@ -87,6 +91,10 @@ export type { CodeDispatchEventData, CodeDispatchStartEventData } from './types.
 
 export { CodeRunFailedError, RUN_CODE_NAME } from './ptc.ts'
 export { jsonSchemaToTs, renderToolsSdk } from './ts-types.ts'
+export type {
+  ToolMemberMode, ToolPlanDraft, ToolPlanEventData, ToolPlanMember, ToolPlanMemberView, ToolPlanSelection, ToolPlanTemplate, ToolPlanView,
+} from './plan.ts'
+export type { NavigationEntry, ToolNavigation } from './navigation.ts'
 export { defineContentToolFixture, type ContentToolFixtureOptions } from './testing.ts'
 
 // The render-intent vocabulary a tool declares via `presentCall`/`presentResult`
@@ -261,6 +269,16 @@ export interface ToolDefinition extends ToolSchema {
    * cooperative implementation that can reach quiescence when the signal aborts.
    */
   timeoutMs?: number
+  /**
+   * Stable provider identity across reconnects and reloads; an MCP server
+   * reports `mcp:<server>`. A name rebound to another provider under a plan
+   * does not inherit the previous member setting.
+   */
+  readonly providerId?: string
+  /** Stable operation identity inside the provider (an MCP server's original tool name). */
+  readonly operationId?: string
+  /** SDK navigation metadata: module path, overview, examples, and declared relations. */
+  readonly sdk?: ToolNavigation
   /**
    * Pure synchronous classifier for overlap with sibling tool calls. Only
    * `true` opts in; omission, exceptions, non-`true` returns, and invalid
@@ -766,12 +784,32 @@ interface CompiledToolRestriction {
 
 /** One scope's complete registry view, derived in a single layer traversal. */
 interface ToolView {
-  /** Visible definitions after restrictions, scoped shadowing, and transport insertion. */
+  /** Visible definitions after restrictions, scoped shadowing, the session selection, and transport insertion. */
   readonly visible: ReadonlyMap<string, ToolDefinition>
-  /** Pre-restriction capability names used by prompt-order validation. */
+  /** Pre-restriction, pre-selection capability names used by prompt-order validation. */
   readonly knownNames: ReadonlySet<string>
   /** Current global names that a scoped restriction may name. */
   readonly restrictableNames: ReadonlySet<string>
+  /** Registered definitions the scope admits before the session selection applies. */
+  readonly registered: ReadonlyMap<string, ToolDefinition>
+  /** The session selection in force, when the scope runs on a plan. */
+  readonly selection: ToolPlanSelection | undefined
+  /** Whether the scope is composed for plans: a selection, or a template declaration, is present. */
+  readonly planned: boolean
+}
+
+/** One session's committed selection, held for the agent scope it belongs to. */
+interface SelectionState {
+  readonly selection: ToolPlanSelection
+  /** The change that produced {@link selection} and its exact draft; a retry of either is idempotent. */
+  readonly changeId: string
+  readonly lastDraft: string
+}
+
+/** Identity a registry-minted execution token carries. */
+interface TokenOwner {
+  readonly agent: ScopeKey | undefined
+  live: boolean
 }
 
 /**
@@ -802,6 +840,8 @@ class ToolLayer implements ScopeLayer {
    * "which form does the model see" is a contradiction, not a merge.
    */
   mode: ToolPresentationMode | undefined
+  /** Tool plan templates this composition offers; agents under it run on a session-owned selection. */
+  plans: readonly ToolPlanTemplate[] | undefined
   /**
    * Presenters for tool calls no registered tool made under this scope: the
    * ones an external agent's driver declares for the calls it logs. One cell
@@ -910,6 +950,19 @@ export class ToolRuntime extends Service {
    * transport is stateless beyond its closures over `this`.
    */
   private codeTransport: ToolDefinition | undefined
+  /** Session selections by agent scope; a selection keeps gating its scope after the template declaration unloads. */
+  private readonly selections = new WeakMap<ScopeKey, SelectionState>()
+  /** Registry-minted execution tokens and the agent each was issued for. */
+  private readonly tokenOwners = new WeakMap<ToolExecutionToken, TokenOwner>()
+  /** Registration generation by definition object, rewritten on every registration; readers compare numbers, never object identity. */
+  private readonly generations = new WeakMap<ToolDefinition, number>()
+  private nextGeneration = 1
+  /** Tool executions in flight per agent scope. */
+  private readonly inFlight = new WeakMap<ScopeKey, number>()
+  /** What each prepared execution was admitted against: the registration generation and the selection revision. */
+  private readonly admissions = new WeakMap<ToolExecution, { generation: number; revision: number | undefined }>()
+  /** The nested-call decision per prepared execution, taken from one read of the caller's `parent`. */
+  private readonly nestedCalls = new WeakMap<ToolExecution, boolean>()
 
   constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'tools')
@@ -923,6 +976,13 @@ export class ToolRuntime extends Service {
       ctx.systemPrompt.section(this.sdkSection())
     }
     ctx.on('agent/pre-step', retainedEnvironmentReminder(this, () => this.ctx.get('ptcRuntime')))
+    ctx.on('agent/created', ({ agent }) => {
+      // A session composed under tool plan templates gets its selection before
+      // it is published and before anything can run: the one its log records,
+      // or the default template. A throw here vetoes publication.
+      if (this.plans(agent) === undefined || this.selections.has(agent)) return
+      this.initializeToolPlan(agent)
+    })
   }
 
   /**
@@ -968,7 +1028,7 @@ export class ToolRuntime extends Service {
       // Regenerate from the calling scope's visible tools in stable order.
       text: (context) => {
         const mode = this.modeFor(context.scope)
-        if (mode === 'native') return ''
+        if (mode === 'native' || this.view(context.scope).planned) return ''
         const runtime = this.requirePtcRuntime(mode)
         return renderToolsSdk(this.sdkSchemas(context.scope, runtime.sandboxMode !== undefined), runtime.programFormat)
       },
@@ -1071,6 +1131,281 @@ export class ToolRuntime extends Service {
   }
 
   /**
+   * Offer tool plan templates to every agent composed under the calling scope
+   * and project planned scopes into the `hv` SDK: the `tools:sdk` section and
+   * the `tools:sdk-navigation` runtime context render per scope. A session
+   * copies a template at import and thereafter runs on its own selection;
+   * until a selection exists, no tool of a planned scope is reachable. One
+   * declaration per scope; the nearest one on a scope chain wins.
+   * @param templates - the templates to offer, copied at declaration.
+   * @returns the disposer that withdraws the declaration; existing selections keep gating.
+   * @throws from an unscoped context, for an empty list, or for duplicate ids.
+   */
+  presentPlans(templates: readonly ToolPlanTemplate[]): () => void {
+    const ctx = this.ctx
+    if (scopeOf(ctx) === undefined) {
+      throw new Error('tools.presentPlans() requires a scoped context (a preset\'s standing scope): a context-global declaration would plan every agent')
+    }
+    const ids = templates.map(template => template.id)
+    if (ids.length === 0 || new Set(ids).size !== ids.length) {
+      throw new Error(`tools.presentPlans() needs at least one template with unique ids; got ${ids.length === 0 ? 'none' : ids.join(', ')}`)
+    }
+    const offered = Object.freeze(templates.map(template => Object.freeze({ ...template })))
+    const dispose = ctx.effect(function* (this: ToolRuntime) {
+      yield this.layers.effect(
+        ctx,
+        (layer) => {
+          if (layer.plans !== undefined) {
+            throw new Error('tools.presentPlans() conflicts with the templates already declared for this scope; one composition declares one set')
+          }
+          layer.plans = offered
+          return () => { layer.plans = undefined }
+        },
+        { label: 'tools.presentPlans()' },
+      )
+      // The registry owns the `hv` projection of every planned scope under this
+      // declaration: the stable SDK section and the module listing as runtime
+      // context. Both render empty for a scope that is not on a plan.
+      const projection = (scope: ScopeKey | undefined, part: 'system' | 'context'): string => {
+        const agent = scope as Agent | undefined
+        if (agent === undefined || this.selections.get(agent) === undefined) return ''
+        return navigation(this.entries(agent))[part]
+      }
+      yield ctx.systemPrompt.section({ name: 'tools:sdk', order: SDK_SECTION_ORDER, text: context => projection(context.scope, 'system') })
+      yield ctx.systemPrompt.context({
+        name: 'tools:sdk-navigation',
+        order: SDK_SECTION_ORDER,
+        // External descriptions and origins keep their braces and never gain
+        // system-instruction standing: this is runtime context, not a section.
+        interpolate: false,
+        text: context => projection(context.scope, 'context'),
+      })
+    }.bind(this), 'tools.presentPlans()')
+    // oxlint-disable-next-line typescript/no-misused-promises -- synchronous composite teardown; direct return preserves disposer identity
+    return dispose
+  }
+
+  /**
+   * Read the tool plan templates a scope chain offers.
+   * @param scope - the viewing scope; omitted reads the global chain alone.
+   * @returns the nearest declared templates on the chain, or `undefined` where no composition declared any.
+   */
+  plans(scope?: ScopeKey): readonly ToolPlanTemplate[] | undefined {
+    const layers = this.layers.chainLayers(scope)
+    for (let index = layers.length - 1; index >= 0; index -= 1) {
+      const plans = layers[index]?.plans
+      if (plans !== undefined) return plans
+    }
+    return undefined
+  }
+
+  /**
+   * The enabled, registered tools of one planned agent as the SDK presents
+   * them, in selection order.
+   * @param agent - the agent whose selection to project.
+   * @returns one entry per enabled registered member; empty without a plan.
+   */
+  entries(agent: Agent): NavigationEntry[] {
+    const view = this.view(agent)
+    const selection = view.selection
+    if (selection === undefined) return []
+    const entries: NavigationEntry[] = []
+    for (const member of selection.members) {
+      if (member.mode === 'disabled') continue
+      const definition = view.visible.get(member.name)
+      if (definition === undefined) continue
+      entries.push({ definition, module: definition.sdk?.module ?? defaultSdkModule(member.name), resident: member.mode === 'resident' })
+    }
+    return entries
+  }
+
+  /**
+   * Read the committed tool plan selection of one agent.
+   * @param agent - the agent whose selection to read.
+   * @returns the selection, or `undefined` when the agent runs without a plan.
+   */
+  selection(agent: Agent): ToolPlanSelection | undefined {
+    return this.selections.get(agent)?.selection
+  }
+
+  /**
+   * Give an agent its session-owned selection before publication: restore the
+   * selection its log records, or copy a template into a fresh session. A
+   * restored selection is never re-appended and creation arguments never
+   * override it.
+   * @param agent - the agent being set up, composed under a scope that declares templates.
+   * @param template - the template a fresh session copies; omitted takes the declared default. `{ copyFrom }` copies
+   *   another agent's committed selection instead, so a child that inherits its parent's composition starts on the parent's tools.
+   * @throws when the scope declares no templates, when a fresh session names no offered template,
+   *   when the template needs a restricted runtime the deployment lacks, when the agent to copy from runs without a plan,
+   *   or when the recorded event is unreadable.
+   * @returns Nothing; the selection is recorded in the session log and enforced from here on.
+   */
+  initializeToolPlan(
+    agent: Agent,
+    template?: string | { readonly copyFrom: Agent },
+  ): void {
+    if (this.selections.has(agent)) return
+    const plans = this.plans(agent)
+    if (plans === undefined) {
+      throw new Error('tools: this agent is composed without tool plan templates; initializeToolPlan needs a preset that declares them')
+    }
+    const recorded = agent.session.latestEvent(['tools/plan'])
+    if (recorded !== undefined) {
+      if (recorded.type !== 'tools/plan') throw new Error('tools: the latest tools/plan event is not readable as one')
+      const selection = readPlanSelection(recorded.data)
+      if (selection === undefined) throw new Error(`tools: session "${agent.session.id}" records a tools/plan event this version cannot read`)
+      this.selections.set(agent, { selection, changeId: recorded.data.changeId, lastDraft: '' })
+      return
+    }
+    if (typeof template !== 'string' && template !== undefined) {
+      const inherited = this.selections.get(template.copyFrom)?.selection
+      if (inherited === undefined) {
+        throw new Error(`tools: agent ${JSON.stringify(String(template.copyFrom.id))} runs without a tool plan to copy`)
+      }
+      // A copy is the child's own: later changes on either side never reach the other.
+      this.commitSelection(agent, 1, inherited.template, `inherit:${inherited.template}`, '', inherited.members.map(member => ({ ...member })))
+      return
+    }
+    const chosen = this.templateOf(plans, template)
+    // A template that enables tools is reached only through restricted
+    // programs: without a runtime that runs them the session is refused here,
+    // at creation, rather than at its first failing program.
+    if (chosen.requiresRuntime !== false && this.ctx.get('ptcRuntime')?.supportsRestricted !== true) {
+      throw new Error(`tools: tool plan ${JSON.stringify(chosen.id)} needs a PTC runtime with a restricted evaluation unit; this deployment composes none (load @deepseek-ai/dsh-ptc-runtime-node) — choose a plan that enables no tool instead`)
+    }
+    this.commitSelection(agent, 1, chosen.id, `import:${chosen.id}`, `{"template":${JSON.stringify(chosen.id)}}`, templateMembers(chosen))
+  }
+
+  /**
+   * Preview a session's tool plan: the committed state, or what a draft would
+   * produce. Nothing is appended and nothing is enforced differently.
+   * @param agent - the agent whose plan to read.
+   * @param draft - the proposed change; omitted reads the committed state.
+   * @returns the preview, or `undefined` when the agent runs without a plan.
+   * @throws when the draft names no offered template.
+   */
+  toolPlan(agent: Agent, draft?: ToolPlanDraft): ToolPlanView | undefined {
+    const state = this.selections.get(agent)
+    if (state === undefined) return undefined
+    const registered = this.view(agent).registered
+    const plans = this.plans(agent) ?? []
+    const template = draft === undefined || draft.template === '' ? state.selection.template : draft.template
+    const base = draft === undefined || draft.template === '' ? state.selection.members : templateMembers(this.templateOf(plans, draft.template))
+    const members = draft === undefined ? state.selection.members : resolveMembers(base, draft.overrides)
+    const preview: ToolPlanSelection = {
+      revision: draft === undefined ? state.selection.revision : state.selection.revision + 1,
+      template,
+      members,
+    }
+    return {
+      revision: preview.revision,
+      catalog: this.catalogOf(registered),
+      template,
+      templates: plans.map(candidate => candidate.id),
+      members: members.map(member => this.memberView(member, registered)),
+      bytes: this.headerBytes(preview, registered),
+      headerChanged: draft !== undefined && !this.sameHeader(state.selection, preview, registered),
+      running: (this.inFlight.get(agent) ?? 0) > 0,
+    }
+  }
+
+  /**
+   * Commit a previewed draft as the session's next selection. The event is the
+   * record; calls prepared under the earlier revision or against a replaced
+   * registration are refused at dispatch. Retrying the committed draft returns
+   * the committed state without appending again.
+   * @param agent - the agent whose selection changes.
+   * @param draft - the previewed change.
+   * @returns the committed state.
+   * @throws a conflict when the revision or the registered catalog moved, the change id was committed with other content,
+   *   or the template is unknown.
+   * @returns The committed state.
+   */
+  applyToolPlan(agent: Agent, draft: ToolPlanDraft): ToolPlanView {
+    const state = this.selections.get(agent)
+    if (state === undefined) throw new Error(`tools: session "${agent.session.id}" runs without a tool plan`)
+    const conflict = (reason: string): Error => new Error(`tools: tool plan change ${JSON.stringify(draft.changeId)} conflicts: ${reason}; preview again`)
+    if (draft.changeId === state.changeId) {
+      if (JSON.stringify(draft) !== state.lastDraft) throw conflict('this change id was already committed with other content')
+      const committed = this.toolPlan(agent)
+      /* v8 ignore next -- a selection is present, so the view is defined */
+      if (committed === undefined) throw new Error('tool registry scheduler invariant violated: selection without a view')
+      return committed
+    }
+    if (draft.revision !== state.selection.revision) throw conflict(`revision ${draft.revision} was previewed, ${state.selection.revision} is committed`)
+    const registered = this.view(agent).registered
+    if (draft.catalog !== this.catalogOf(registered)) throw conflict('the registered tools changed')
+    const plans = this.plans(agent) ?? []
+    const template = draft.template === '' ? state.selection.template : draft.template
+    const base = draft.template === '' ? state.selection.members : templateMembers(this.templateOf(plans, draft.template))
+    this.commitSelection(
+      agent, state.selection.revision + 1, template, draft.changeId, JSON.stringify(draft), resolveMembers(base, draft.overrides),
+    )
+    const committed = this.toolPlan(agent)
+    /* v8 ignore next -- the selection was just committed */
+    if (committed === undefined) throw new Error('tool registry scheduler invariant violated: selection without a view')
+    return committed
+  }
+
+  private templateOf(plans: readonly ToolPlanTemplate[], template: string | undefined): ToolPlanTemplate {
+    const chosen = template === undefined
+      ? plans.find(candidate => candidate.default === true) ?? plans[0]
+      : plans.find(candidate => candidate.id === template)
+    if (chosen === undefined) {
+      throw new Error(`tools: no tool plan template ${JSON.stringify(template)}; offered: ${plans.map(candidate => candidate.id).join(', ') || 'none'}`)
+    }
+    return chosen
+  }
+
+  private commitSelection(
+    agent: Agent, revision: number, template: string, changeId: string, lastDraft: string, members: readonly ToolPlanMember[],
+  ): void {
+    const copied = members.map(member => ({ ...member }))
+    agent.session.append('tools/plan', { revision, template, changeId, members: copied } satisfies ToolPlanEventData)
+    this.selections.set(agent, { selection: { revision, template, members: copied }, changeId, lastDraft })
+    this.ctx.emit('tools/change')
+  }
+
+  private memberView(member: ToolPlanMember, registered: ReadonlyMap<string, ToolDefinition>): ToolPlanMemberView {
+    const definition = registered.get(member.name)
+    const provider = definition?.providerId ?? 'builtin'
+    return {
+      id: member.name,
+      name: member.name,
+      module: definition?.sdk?.module ?? '',
+      provider,
+      mode: member.mode,
+      native: member.native,
+      available: definition !== undefined,
+      external: provider.startsWith('mcp:'),
+    }
+  }
+
+  /** Identity of a set of registered definitions: names with their registration generations. */
+  private catalogOf(registered: ReadonlyMap<string, ToolDefinition>): string {
+    return [...registered].map(([name, definition]) => `${name}@${this.generations.get(definition)}`).sort().join(',')
+  }
+
+  /** Serialized bytes of the request header a selection produces: the transport plus its directly callable members. */
+  private headerBytes(selection: ToolPlanSelection, registered: ReadonlyMap<string, ToolDefinition>): number {
+    const enabled = selection.members.filter(member => member.mode !== 'disabled' && registered.has(member.name))
+    if (enabled.length === 0) return 0
+    const schemas = [this.requireCodeTransport(), ...enabled.filter(member => member.native).map(member => registered.get(member.name))]
+      .filter((definition): definition is ToolDefinition => definition !== undefined)
+      .map(definition => this.schemaOf(definition, false))
+    return JSON.stringify(schemas).length
+  }
+
+  /** Whether two selections produce the same request header against the same registrations. */
+  private sameHeader(a: ToolPlanSelection, b: ToolPlanSelection, registered: ReadonlyMap<string, ToolDefinition>): boolean {
+    const key = (selection: ToolPlanSelection): string => selection.members
+      .filter(member => member.mode !== 'disabled' && registered.has(member.name))
+      .map(member => `${member.name}:${member.native ? 'native' : 'sdk'}`).sort().join(',')
+    return key(a) === key(b)
+  }
+
+  /**
    * Present the tool calls no registered tool made under the calling scope
    * through `presenters`: the calls an external agent's driver logs under a
    * name this registry does not know. Nearest scope on the chain wins, and a
@@ -1129,6 +1464,19 @@ export class ToolRuntime extends Service {
    */
   private wireSchemas(scope?: ScopeKey): ToolProviderResult {
     const view = this.view(scope)
+    if (view.planned) {
+      const selection = view.selection
+      if (selection === undefined) return { schemas: [], knownNames: [] }
+      const native = selection.members
+        .filter(member => member.native && member.mode !== 'disabled')
+        .map(member => view.visible.get(member.name))
+        .filter((definition): definition is ToolDefinition => definition !== undefined)
+      const transport = view.visible.get(RUN_CODE_NAME)
+      const schemas = [transport, ...native]
+        .filter((definition): definition is ToolDefinition => definition !== undefined)
+        .map(definition => this.schemaOf(definition, false))
+      return { schemas, knownNames: [...view.knownNames] }
+    }
     const mode = this.modeFor(scope)
     if (mode === 'native') {
       const schemas = [...view.visible.values()].map(definition => this.schemaOf(definition, false))
@@ -1195,6 +1543,10 @@ export class ToolRuntime extends Service {
     if (name === RUN_CODE_NAME) {
       throw new Error(`tool name "${RUN_CODE_NAME}" is reserved for the PTC presentation transport and cannot be registered or shadowed`)
     }
+    // Each registration gets its own generation: a call prepared against one
+    // and dispatched after the name was rebound — even to the same definition
+    // object — is refused, never run on the replacement.
+    this.generations.set(definition, this.nextGeneration++)
     return this.layers.effect(
       this.ctx,
       layer => layer.tools.insert(name, definition),
@@ -1326,15 +1678,27 @@ export class ToolRuntime extends Service {
         if (own.admits(name, true)) visible.set(name, definition)
       }
     }
+    const registered = new Map(visible)
+    const plans = this.plans(scope)
+    const selection = scope === undefined ? undefined : this.selections.get(scope)?.selection
+    const planned = plans !== undefined || selection !== undefined
+    if (selection !== undefined) {
+      const enabled = new Set(selection.members.filter(member => member.mode !== 'disabled').map(member => member.name))
+      for (const name of [...visible.keys()]) {
+        if (!enabled.has(name)) visible.delete(name)
+      }
+    } else if (plans !== undefined) {
+      visible.clear()
+    }
     // Presentation infrastructure is resolved last and outside capability
     // filtering. Registration rejects this reserved name, so the insertion is
     // an invariant assertion as well as protection against future layer
     // changes. Per scope: a native agent must not find `run_code` in its
     // dispatch table because some other agent in the process presents it.
-    if (this.modeFor(scope) !== 'native') {
+    if (planned ? visible.size > 0 : this.modeFor(scope) !== 'native') {
       visible.set(RUN_CODE_NAME, this.requireCodeTransport())
     }
-    return { visible, knownNames, restrictableNames }
+    return { visible, knownNames, restrictableNames, registered, selection, planned }
   }
 
   /**
@@ -1364,10 +1728,35 @@ export class ToolRuntime extends Service {
    * @returns the definition that may run, or undefined when the call must be rejected.
    */
   private resolveExecution(name: string, scope: ScopeKey | undefined, nested: boolean): ToolDefinition | undefined {
-    const tool = this.get(name, scope)
+    const view = this.view(scope)
+    const tool = view.visible.get(name)
     if (tool === undefined) return undefined
+    if (view.selection !== undefined) {
+      // A planned session reaches a non-Native member only from inside a
+      // transport program carrying a live registry token of the same agent.
+      const member = view.selection.members.find(candidate => candidate.name === name)
+      return nested || member?.native === true ? tool : undefined
+    }
     if (this.collapses(name, scope, nested)) return undefined
     return tool
+  }
+
+  /**
+   * Whether a call is a transport sub-dispatch: its parent token was minted by
+   * this registry for a still-running execution of the same agent. A caller
+   * cannot declare itself nested by supplying any other value.
+   */
+  private isNestedCall(exec: Readonly<ToolExecutionInput>): boolean {
+    const decided = this.nestedCalls.get(exec as ToolExecution)
+    if (decided !== undefined) return decided
+    const parent = exec.parent
+    return parent !== undefined && this.isLiveToken(parent, exec.agent)
+  }
+
+  /** Whether a token was minted by this registry for a still-running execution of the agent. */
+  private isLiveToken(parent: ToolExecutionToken, agent: ScopeKey | undefined): boolean {
+    const owner = this.tokenOwners.get(parent)
+    return owner !== undefined && owner.live && owner.agent === agent
   }
 
   /**
@@ -1438,7 +1827,7 @@ export class ToolRuntime extends Service {
    * @returns the fail-closed scheduling mode.
    */
   executionMode(exec: ToolExecutionInput): ToolExecutionMode {
-    const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined)
+    const tool = this.resolveExecution(exec.name, exec.agent, this.isNestedCall(exec))
     if (!tool?.isConcurrencySafe) return { kind: 'exclusive' }
     try {
       const concurrencySafe: unknown = tool.isConcurrencySafe(exec.arguments)
@@ -1534,15 +1923,26 @@ export class ToolRuntime extends Service {
     const agent = exec.agent
     const parent = exec.parent
     const signal = exec.signal
-    // Distinguish a mode-collapsed call (visible in the scope, denied only by
-    // the `code` collapse) from a genuinely unknown tool. A collapsed call is
-    // deterministically denied, so it terminates BEFORE the extensible policy
-    // pipeline: pre-execute listeners, approval `ask`, and guards must never
-    // observe — or worse, approve — a call that can only fail. An unknown tool
-    // keeps the historical dispatch-stage `UNKNOWN_TOOL` path so policy
-    // listeners still see every name that reaches the registry.
-    const visible = this.get(name, agent)
-    const collapsed = visible !== undefined && this.collapses(name, agent, parent !== undefined)
+    const nested = parent !== undefined && this.isLiveToken(parent, agent)
+    this.tokenOwners.set(token, { agent, live: true })
+    if (parent === undefined && agent !== undefined) {
+      this.inFlight.set(agent, (this.inFlight.get(agent) ?? 0) + 1)
+    }
+    // Distinguish a deterministically denied call from a genuinely unknown
+    // tool. Under a session tool plan every unreachable name — disabled, not
+    // directly callable, or absent — is denied here; outside a plan only a
+    // mode-collapsed call is. A denied call terminates BEFORE the extensible
+    // policy pipeline: pre-execute listeners, approval `ask`, and guards must
+    // never observe — or worse, approve — a call that can only fail. An
+    // unknown tool keeps the historical dispatch-stage `UNKNOWN_TOOL` path so
+    // policy listeners still see every name that reaches the registry.
+    const view = this.view(agent)
+    const visible = view.visible.get(name)
+    const admitted = this.resolveExecution(name, agent, nested)
+    const denied = view.planned ? admitted === undefined : visible !== undefined && this.collapses(name, agent, nested)
+    const admission = admitted === undefined
+      ? undefined
+      : { generation: this.generations.get(admitted) ?? 0, revision: view.selection?.revision }
     const concludingExecutions = this.concludingExecutions
     const base = {
       token,
@@ -1571,44 +1971,51 @@ export class ToolRuntime extends Service {
     // could never execute).
     const capturedFinalizer = visible?.finalizeContent?.bind(visible)
     const finalizerFor = (): ToolDefinition['finalizeContent'] | undefined =>
-      collapsed && !signal.aborted ? undefined : capturedFinalizer
+      denied && !signal.aborted ? undefined : capturedFinalizer
     try {
       const detached = snapshotJsonValue(exec.arguments)
       if (detached === undefined) {
         throw new TypeError('tool execution arguments must be losslessly JSON-serializable')
       }
       const execution: MutableToolRunContext = { ...base, arguments: deepFreeze(detached) }
+      this.nestedCalls.set(execution, nested)
+      if (admission !== undefined) this.admissions.set(execution, admission)
       this.deferredContexts.set(execution, deferredContexts)
       this.contentFinalizers.set(execution, finalizerFor())
       this.cancellationStates.set(execution, {
         callerSignal: signal,
         bodyInvoked: false,
       })
-      if (collapsed) {
-        // The collapse denies the call before the policy pipeline, but a
-        // pre-dispatch abort still keeps the established cancellation
-        // contract: `prepare`'s caller-cancellation check is skipped for
-        // final-results, so honor the abort here instead of surfacing
-        // `UNKNOWN_TOOL` on an already-cancelled call.
+      if (denied) {
+        // The denial lands before the policy pipeline, but a pre-dispatch
+        // abort still keeps the established cancellation contract: `prepare`'s
+        // caller-cancellation check is skipped for final-results, so honor the
+        // abort here instead of surfacing `UNKNOWN_TOOL` on an already-
+        // cancelled call.
         if (signal.aborted) {
           return { kind: 'final-result', exec: execution, result: toolAbortedBeforeDispatchResult() }
         }
-        // The name IS visible here, so the denial carries the route the model
-        // must take instead. Without it the model reads a bare `unknown tool`
-        // for a tool the prompt just declared and concludes the deployment is
+        // A name the session enables without direct calls carries the route
+        // the model must take instead; a name it does not enable reads as
+        // absent. Without the route the model reads a bare `unknown tool` for
+        // a tool the prompt just declared and concludes the deployment is
         // broken rather than correcting itself.
+        const reachable = visible !== undefined && (view.selection === undefined
+          || view.selection.members.some(member => member.name === name && member.mode !== 'disabled'))
         return {
           kind: 'final-result',
           exec: execution,
-          result: toolErrorResult(new ToolNotFoundError(
-            name,
-            `only \`${RUN_CODE_NAME}\` is callable directly — call \`${name}\` from inside a \`${RUN_CODE_NAME}\` program instead`,
-          )),
+          result: toolErrorResult(reachable
+            ? new ToolNotFoundError(name, view.planned && view.selection !== undefined
+              ? `it is enabled for this session through the SDK only — call \`${name}\` from inside a \`${RUN_CODE_NAME}\` program instead`
+              : `only \`${RUN_CODE_NAME}\` is callable directly — call \`${name}\` from inside a \`${RUN_CODE_NAME}\` program instead`)
+            : new ToolNotFoundError(name)),
         }
       }
       return { kind: 'ready', exec: execution }
     } catch (error: unknown) {
       const execution: MutableToolRunContext = { ...base, arguments: undefined }
+      this.nestedCalls.set(execution, nested)
       this.contentFinalizers.set(execution, finalizerFor())
       return { kind: 'final-result', exec: execution, result: toolErrorResult(error) }
     }
@@ -1711,8 +2118,16 @@ export class ToolRuntime extends Service {
     }
     exec.signal = signal
     try {
-      const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined)
+      const tool = this.resolveExecution(exec.name, exec.agent, this.isNestedCall(exec))
       if (!tool) throw new ToolNotFoundError(exec.name)
+      // Re-check what the call was admitted against: a definition rebound or a
+      // session tool plan changed while the call waited for approval, queue
+      // room, or a connection must not run the old call on the new target.
+      const admission = this.admissions.get(exec)
+      if (admission !== undefined && (admission.generation !== (this.generations.get(tool) ?? 0)
+        || admission.revision !== this.view(exec.agent).selection?.revision)) {
+        throw new ToolNotFoundError(exec.name, 'its definition or this session\'s tool plan changed while the call was pending; submit it again')
+      }
       state.bodyInvoked = true
       const returned = await tool.execute(exec.arguments, exec)
       const result = this.createSuccessResult(exec, tool, returned)
@@ -1854,6 +2269,11 @@ export class ToolRuntime extends Service {
     // Freeze the registry's live object before observers receive its readonly
     // WeakMap-keyable view.
     Object.freeze(exec)
+    const owner = this.tokenOwners.get(exec.token)
+    if (owner !== undefined) owner.live = false
+    if (exec.parent === undefined && exec.agent !== undefined) {
+      this.inFlight.set(exec.agent, Math.max(0, (this.inFlight.get(exec.agent) ?? 1) - 1))
+    }
     const { name: toolName, callId } = exec
     const reportFailure = (error: unknown): void => {
       this.ctx.logger.warn(`tool "${toolName}" (${callId}): tools/result observer failed: ${errorMessage(error)}`)
@@ -1962,7 +2382,7 @@ export class ToolRuntime extends Service {
       if (result.isError) {
         throw new TypeError('tools/post-execute cannot replace the value of a failed result')
       }
-      const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined)
+      const tool = this.resolveExecution(exec.name, exec.agent, this.isNestedCall(exec))
       if (tool === undefined) throw new ToolNotFoundError(exec.name)
       const replaced = this.createSuccessResult(exec, tool, decision.value)
       return this.markCanonical(exec, {
@@ -2001,7 +2421,7 @@ export class ToolRuntime extends Service {
     }
     const content = snapshotProjection(tool.name, 'render', rendered)
     let meta: JsonValue | undefined
-    if (exec.parent === undefined && tool.output.presentationMeta !== undefined) {
+    if (!this.isNestedCall(exec) && tool.output.presentationMeta !== undefined) {
       let projected: JsonValue
       try {
         projected = tool.output.presentationMeta(exec.arguments, value)
@@ -2034,7 +2454,7 @@ export class ToolRuntime extends Service {
         ...result.additionalContexts !== undefined ? { additionalContexts: result.additionalContexts } : {},
       })
     }
-    const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined)
+    const tool = this.resolveExecution(exec.name, exec.agent, this.isNestedCall(exec))
     if (tool === undefined) throw new ToolNotFoundError(exec.name)
     const normalized = this.createSuccessResult(exec, tool, result.value)
     return this.markCanonical(exec, {

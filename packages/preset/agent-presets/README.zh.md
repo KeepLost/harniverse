@@ -52,6 +52,8 @@ subagent 的子 agent 通过 `composeFrom()` 加入其父方的常驻组装，�
 
 已有 Session 不能更换 Profile，即使它尚未开始第一个 turn。需要不同工具、提示词、hooks 或默认权限时，调用方创建另一个 Session。这样 Profile 身份、持久化历史与模型可见组装无需第二份可变身份记录即可保持一致。
 
+当组合声明了工具方案模板时，继承父方组合的子 Agent 会在创建窗口复制父方已提交的选择，因此只读调查默认永远不会扩权为开发子级；挂载指定预设的子 Agent 从该预设的默认模板开始，由注册表在 `agent/created` 时应用。见[工具方案 Agent Note](../../../.agents/notes/implemented/architecture/2026-12-31-session-tool-plans-and-restricted-ptc.md)。
+
 ## 建档选项
 
 有些组合需要一个超出 preset id 的决定：驱动哪个外部 agent，运行在哪个运行时上。这个决定属于拥有它的那一行。预设内的一行从它自己的上下文调用 `ctx.agentPresets.declareChoice`，指明选项 id、标签、它提供的取值 —— 每个都带 `available`，被拒绝时还带原因 —— 以及把人的选择记到该行日后读取之处的 `apply`。名册把该选项归档到这个预设的常驻作用域下，只为这个预设提供：`choices(id)` 确保挂载，每次都重新读取全部取值，使选择器提供的内容随本机而变，并按声明顺序作答。建档请求按选项 id 携带选择；agent 工厂的 `setup` 在 `mount()` 之后把它们交给 `applyChoices`，被拒绝的选择会在那里让建档回滚。今天声明了一个选项的行是 [`acp/agent-acp`](../../acp/agent-acp/README.md#the-agent-a-session-runs)。
@@ -104,6 +106,8 @@ supervisionMode: supervised
 | `includeUserRoot` | `true` | 在全部已配置根目录之后，追加 `<dshHome>/.agent-presets` 作为 `user` 根目录 |
 
 根目录不存在时视为不提供任何 preset，而非失败：用户根目录在写出第一个本地 preset 之前并不存在，而指定了没有任何根目录提供的默认值，在解析时本就会明确报错。
+
+`preset.yml` 还可以命名 `extends: <preset id>`。基础预设的组合文件是被挂载的对象；扩展预设自己的每一行——必须是完整合法的行——在任意 group 深度替换同 id 的基础行，或插入到基础行之后。缺失、损坏或处于循环中的基础预设会把扩展预设标记为 broken，而不是挂载一份不完整的组合；链上任意文件的编辑会开启下一代。出厂的 `future` 预设就这样扩展 `standard` 并只增加一行。
 
 ### 可写根目录属于本包，随附根目录属于 app
 

@@ -1,0 +1,5 @@
+name: 未来模式
+description: 以 SDK 方式使用工具的开发 Agent：会话导入一份工具方案（开发、只读调查、纯对话或经典直调），可随时在会话内按模块调整；工具注册与 standard 共享同一份组合。
+order: 0
+permissionPreset: workspace-write
+extends: standard

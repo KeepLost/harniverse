@@ -18,6 +18,8 @@ What a preset can own is the **presentation** of that registry. `ctx.tools.prese
 
 One agent declares one presentation. A second declaration in the same composition is refused rather than merged: two answers to "which form does the model see" is a contradiction, not an override.
 
+`future` is the session-owned form. The row declares tool plan templates at once — `development` (default), `investigation`, `cordis`, `native`, and `chat` — projects each agent's selection into the `hv` SDK (the `tools:sdk` system section and the `tools:sdk-navigation` runtime context), and, when an agent preset roster is composed, offers the plan as the creation choice `toolPlan`. It does not wait for `ptcRuntime`: a scope under this row is planned from its first moment, so a deployment with no restricted runtime leaves an agent with no reachable tool, and a template that enables tools refuses the session at `agent/created`; only `chat` needs no runtime.
+
 ## Model Experience
 
 Indirectly, through the projection it selects in `dsh-tools`: `code` presents `run_code` plus a generated SDK section and the rule that only `run_code` may be called directly, `native` presents every tool schema. The selection also decides what may EXECUTE: under `code` the registry resolves a model-direct call naming any other tool to `UNKNOWN_TOOL`, so this row is what keeps the announced surface and the callable surface the same for every agent it covers ([executor-collapse note](../../../.agents/notes/implemented/bug-fix/2026-08-07-code-mode-executor-collapse.md)).
@@ -29,3 +31,4 @@ No direct invalidation; the presentation is fixed when the agent is composed, so
 ## Known Limitations and Deferred Work
 
 - **The runtime stays host-plane** — a preset can select PTC but cannot supply the runtime it needs; a deployment that composes none can compose no PTC preset.
+- **`future` is opt-in and its management surface is not delivered here** — a session starts on the default template or on the creation choice; changing the plan inside a running session (`applyToolPlan`) has no Web editor and Headless cannot select a plan yet, and switching new sessions to `future` waits on those and on the long-session gate. On a plan an external MCP tool is reached through the SDK only, and a provider that declares no SDK module is grouped by a default in-process table.

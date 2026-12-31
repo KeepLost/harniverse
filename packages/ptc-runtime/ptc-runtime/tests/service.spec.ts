@@ -44,6 +44,7 @@ describe('PtcRuntime service seam', () => {
     const { runtime } = await setup()
     expect(runtime.language).toBe('typescript')
     expect(runtime.isolation).toBe('in-process-stub')
+    expect(runtime.supportsRestricted).toBe(false)
     expect(runtime.sandboxMode).toBeUndefined()
     expect(runtime.programFormat).toBe('function-body')
     expect(runtime.retainsState).toBe(false)

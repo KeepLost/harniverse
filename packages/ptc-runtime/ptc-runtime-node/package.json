@@ -20,6 +20,10 @@
     "./invariant": {
       "types": "./lib/types/invariant.d.ts",
       "default": "./lib/invariant.js"
+    },
+    "./restricted-worker": {
+      "types": "./lib/types/restricted-worker.d.ts",
+      "default": "./lib/restricted-worker.js"
     }
   },
   "main": "lib/index.js",
@@ -31,7 +35,8 @@
     "lib/process.js",
     "lib/persistent-process.js",
     "locale/*.json",
-    "lib/types/**/*.d.ts"
+    "lib/types/**/*.d.ts",
+    "lib/restricted-worker.js"
   ],
   "license": "MIT",
   "publishConfig": {
@@ -46,7 +51,8 @@
     "@deepseek-ai/schemastery": "workspace:~",
     "acorn": "^8.18.0",
     "acorn-walk": "^8.3.5",
-    "birpc": "4.2.0"
+    "birpc": "4.2.0",
+    "quickjs-emscripten": "^0.32.0"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",

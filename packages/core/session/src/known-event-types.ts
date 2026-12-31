@@ -76,6 +76,7 @@ export const KNOWN_SESSION_EVENT_TYPES: ReadonlySet<string> = new Set([
   'tool/code-dispatch',
   'tool/code-dispatch-start',
   'tool/result',
+  'tools/plan',
   'turn/end',
   'turn/start',
   'user/file',
