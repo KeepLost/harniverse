@@ -6,7 +6,7 @@ import { createScope } from '@deepseek-ai/dsh-scope'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool, TOOL_RUNTIME_SCHEDULER } from '@deepseek-ai/dsh-tools'
-import { defaultSdkModule, readPlanSelection } from '../src/plan.ts'
+import { readPlanSelection } from '../src/plan.ts'
 import type { ToolExecutionResult, ToolExecutionToken, ToolPlanDraft } from '@deepseek-ai/dsh-tools'
 import { PtcRuntime, type PtcRunRequest, type PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
 
@@ -38,7 +38,7 @@ async function mount(runtime: true | false | 'general' = true) {
   const dispose = scope.tools.presentPlans(templates)
   const execute = vi.fn(async () => 'success')
   const register = (name: string, providerId?: string) => ctx.tools.register({
-    ...defineTool({ name, description: name, parameters: {}, output: {
+    ...defineTool({ name, description: name, sdk: { module: 'files' }, parameters: {}, output: {
       schema: { type: 'string' }, render: (_, value) => [{ type: 'text', text: value }],
     }, execute }),
     ...providerId === undefined ? {} : { providerId },
@@ -170,6 +170,29 @@ describe('tool plan management', () => {
     await childScope.dispose()
   })
 
+  it('lists every registered tool the selection does not name as disabled, never the transport', async () => {
+    const { ctx, agent, register, draft, execute } = await mount()
+    ctx.tools.initializeToolPlan(agent)
+    register('late', 'mcp:docs')
+    const committed = ctx.tools.toolPlan(agent)!
+    expect(committed.members.map(member => [member.id, member.mode, member.native, member.available, member.external])).toEqual([
+      ['read', 'demand', false, true, false],
+      ['write', 'resident', true, true, false],
+      ['late', 'disabled', false, true, true],
+    ])
+    const preview = ctx.tools.toolPlan(agent, draft('', [{ id: 'late', mode: 'resident', native: false }]))!
+    expect(preview.members.map(member => [member.id, member.mode])).toEqual([['read', 'demand'], ['write', 'resident'], ['late', 'resident']])
+    ctx.tools.applyToolPlan(agent, draft('', [{ id: 'late', mode: 'resident', native: false }]))
+    expect(ctx.tools.selection(agent)?.members.map(member => member.name)).toEqual(['read', 'write', 'late'])
+    // A provider that declares no SDK module sits at the `hv` root.
+    ctx.tools.register(defineTool({ name: 'root', description: 'root', parameters: {}, output: {
+      schema: { type: 'string' }, render: (_, value) => [{ type: 'text', text: value }],
+    }, execute }))
+    ctx.tools.applyToolPlan(agent, draft('', [{ id: 'root', mode: 'demand', native: false }]))
+    expect(ctx.tools.entries(agent).map(entry => [entry.definition.name, entry.module, entry.resident]))
+      .toContainEqual(['root', '', false])
+  })
+
   it('previews members, re-imports a named template, and refuses stale or unknown drafts', async () => {
     const { ctx, agent, register, draft, input } = await mount()
     register('plain')
@@ -246,8 +269,6 @@ describe('tool plan helpers', () => {
     ]) {
       expect(readPlanSelection(data)).toBeUndefined()
     }
-    expect(defaultSdkModule('read')).toBe('files')
-    expect(defaultSdkModule('unlisted')).toBe('')
   })
 
   it('keeps serving a selection after its template declaration is gone', async () => {

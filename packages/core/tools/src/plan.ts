@@ -164,37 +164,3 @@ export function readPlanSelection(data: unknown): ToolPlanSelection | undefined 
   }
   return { revision, template, members: copied }
 }
-
-/** The Cordis authoring tools, named so their module grouping stays in one place. */
-const CORDIS = ['cordis_define', 'cordis_inspect_list', 'cordis_inspect_query', 'cordis_inspect_self', 'cordis_run', 'cordis_stop', 'cordis_undefine'] as const
-
-/** SDK module of an in-process tool that declares none, by name; unlisted tools sit at the `hv` root. */
-const MODULE_GROUPS: readonly (readonly [string, readonly string[]])[] = [
-  ['files', ['read', 'read_image', 'write', 'edit', 'apply_patch', 'glob', 'grep', 'str_replace_editor']],
-  ['shell', ['bash', 'pwsh', 'terminal_open', 'terminal_read', 'terminal_list', 'terminal_close']],
-  ['jobs', ['job_output', 'job_list', 'job_kill']],
-  ['web', ['web_search', 'web_fetch']],
-  ['sessions', ['session_search', 'session_inspect', 'session_create', 'session_message', 'session_unload']],
-  ['subagents', ['subagent', 'subagent_profile_define', 'subagent_profile_list', 'subagent_oar', 'subagent_interrupt', 'subagent_message', 'report']],
-  ['compaction', ['context_compact', 'compaction_history_inspect']],
-  ['plan', ['exit_plan_mode', 'ask_user_question']],
-  ['goals', ['create_goal', 'get_goal', 'update_goal']],
-  ['schedule', ['schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete']],
-  ['workflow', ['workflow', 'ralph']],
-  ['hooks', ['hook_add', 'hook_list', 'hook_remove']],
-  ['network', ['peer', 'remote_host', 'network_topology', 'network_relation', 'network_queue', 'network_transfer', 'queue_topic', 'queue_publish', 'queue_subscription', 'queue_history']],
-  ['cordis', [...CORDIS]],
-]
-
-const MODULES: Readonly<Record<string, string>> = Object.fromEntries(
-  MODULE_GROUPS.flatMap(([module, names]) => names.map(name => [name, module] as const)),
-)
-
-/**
- * The SDK module an in-process tool is presented under when it declares none; unlisted tools sit at the `hv` root.
- * @param name - The registered tool name.
- * @returns The dotted module path, or an empty string for the root.
- */
-export function defaultSdkModule(name: string): string {
-  return MODULES[name] ?? ''
-}

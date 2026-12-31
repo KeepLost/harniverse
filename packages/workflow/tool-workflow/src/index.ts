@@ -224,6 +224,7 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.tools.register(defineTool({
     name: toolName,
+    sdk: { module: 'workflow' },
     description: DESCRIPTION,
     parameters: {
       script: {

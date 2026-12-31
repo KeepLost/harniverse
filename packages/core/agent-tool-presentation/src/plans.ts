@@ -1,8 +1,10 @@
 /**
- * The tool plan templates the `future` presentation offers. A template is a
- * recommendation: a session copies one at import and may then change every
- * member. A tool the template does not name starts disabled, so a newly
- * installed tool never reaches an existing session uninvited.
+ * The tool plan templates the `future` presentation offers, and the headless
+ * composition through `--tool-plan`. A template is a recommendation: a session
+ * copies one at import and may then change every member. A tool the template
+ * does not name starts disabled, so a newly installed tool never reaches an
+ * existing session uninvited. This entry is data, not a plugin: the row in
+ * `index.ts` declares it, and the registry owns every rule about plans.
  * @module @deepseek-ai/dsh-agent-tool-presentation/plans
  */
 
@@ -31,10 +33,13 @@ const DEVELOPMENT_DEMAND = [
   'queue_topic', 'queue_publish', 'queue_subscription', 'queue_history',
 ] as const
 
-/** The Cordis authoring tools: dynamic plugin code, so a session opts into them by template or by hand. */
-const CORDIS = [
-  'cordis_define', 'cordis_inspect_list', 'cordis_inspect_query', 'cordis_inspect_self',
-  'cordis_run', 'cordis_stop', 'cordis_undefine', 'resource_quota',
+/** What the Cordis template adds: the authoring tools (dynamic plugin code a session opts into) and the quota they report against. */
+/**
+ * The Cordis authoring tools and the quota they report against; dynamic plugin code, so a session opts
+ * into them by template or by hand.
+ */
+const CORDIS_EXTRA = [
+  'cordis_define', 'cordis_inspect_list', 'cordis_inspect_query', 'cordis_inspect_self', 'cordis_run', 'cordis_stop', 'cordis_undefine', 'resource_quota',
 ] as const
 
 /** The creation choice id a `toolPlan` pick travels under. */
@@ -55,7 +60,7 @@ export const PLAN_TEMPLATES: readonly ShippedToolPlanTemplate[] = Object.freeze(
     'read_image', 'web_search', 'web_fetch', 'session_search', 'session_inspect', 'artifact_read', 'compaction_history_inspect',
     'skill', 'job_list', 'job_output', 'lsp',
   ] as const }),
-  Object.freeze({ id: 'cordis', label: 'Development with Cordis', resident: DEVELOPMENT_RESIDENT, demand: [...DEVELOPMENT_DEMAND, ...CORDIS] }),
+  Object.freeze({ id: 'cordis', label: 'Development with Cordis', resident: DEVELOPMENT_RESIDENT, demand: [...DEVELOPMENT_DEMAND, ...CORDIS_EXTRA] }),
   Object.freeze({ id: 'native', label: 'Classic direct calls', resident: DEVELOPMENT_RESIDENT, demand: DEVELOPMENT_DEMAND, native: [...DEVELOPMENT_RESIDENT, ...DEVELOPMENT_DEMAND] }),
   Object.freeze({ id: 'chat', label: 'Pure conversation', requiresRuntime: false }),
 ])

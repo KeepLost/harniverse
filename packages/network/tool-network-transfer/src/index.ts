@@ -271,6 +271,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.systemPrompt.section({ name: `tool:${toolName}`, order: POLICY_ORDER, text: policyOf(toolName) })
   ctx.tools.register(defineTool({
     name: toolName,
+    sdk: { module: 'network' },
     description: DESCRIPTION,
     parameters: {
       operation: { type: 'string', required: true, enum: [...TRANSFER_OPERATIONS], description: 'The transfer operation to submit.' },

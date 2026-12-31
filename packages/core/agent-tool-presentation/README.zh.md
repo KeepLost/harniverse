@@ -18,7 +18,7 @@ preset 能拥有的是这份注册表的**呈现方式**。`ctx.tools.presentAs(
 
 一个 agent 只声明一次呈现方式。同一份组装里的第二次声明会被拒绝而不是合并：对「模型看到哪种形态」给出两个答案是矛盾，不是覆盖。
 
-`future` 是会话自有形态。该行立即声明工具方案模板——`development`（默认）、`investigation`、`cordis`、`native` 与 `chat`——把每个 Agent 的选择投影为 `hv` SDK（`tools:sdk` 系统段落与 `tools:sdk-navigation` 运行时上下文），并在组合了 Agent 预设名册时把方案作为创建选项 `toolPlan` 提供。它不等待 `ptcRuntime`：该行之下的作用域从第一刻起就在方案上，因此没有受限运行时的部署会让 Agent 没有任何可达工具，而启用工具的模板在 `agent/created` 处拒绝会话；只有 `chat` 不需要运行时。
+`future` 是会话自有形态。该行立即声明工具方案模板——`development`（默认）、`investigation`、`cordis`、`native` 与 `chat`——把每个 Agent 的选择投影为 `hv` SDK（`tools:sdk` 系统段落与 `tools:sdk-navigation` 运行时上下文），并在组合了 Agent 预设名册时把方案作为创建选项 `toolPlan` 提供。模板是本包的 `./plans` 数据入口（`PLAN_TEMPLATES`），不是插件入口上的值，因为 Headless 组合通过 `--tool-plan` 提供同一组模板而不挂载本行。本行还注册 `toolPlan` 投影——会话 `tools/plan` 记录中的模板与已提交修订号——因此会话标题对冷会话与活会话读到的方案同样真实。它不等待 `ptcRuntime`：该行之下的作用域从第一刻起就在方案上，因此没有受限运行时的部署会让 Agent 没有任何可达工具，而启用工具的模板在 `agent/created` 处拒绝会话；只有 `chat` 不需要运行时。
 
 ## 模型体验
 
@@ -31,4 +31,4 @@ preset 能拥有的是这份注册表的**呈现方式**。`ctx.tools.presentAs(
 ## 已知限制与暂缓事项
 
 - **运行时仍在宿主平面** —— preset 可以选择 PTC，却无法自带它所需的运行时；未组装运行时的部署也就无法组装任何 PTC preset。
-- **`future` 为可选，其管理界面未在此交付** — 会话从默认模板或创建选项开始；在运行中的会话内更改方案（`applyToolPlan`）尚无 Web 编辑器，Headless 也无法选择方案，把新会话切换到 `future` 要等待这些以及长会话门禁。在方案上，外部 MCP 工具只能通过 SDK 到达，未声明 SDK 模块的提供方按一张进程内默认表分组。
+- **`future` 为可选，由名册提供** — 会话从默认模板、创建选项或（Headless）`--tool-plan` 开始；运行中的会话通过 `tools.plan` / `tools.applyPlan` 与 `dsh-client-ui-agent-preset` 的 Web 编辑器更改方案。把新会话切换到 `future` 要等待该界面稳定以及长会话门禁。在方案上，外部 MCP 工具只能通过 SDK 到达，未声明 SDK 模块的提供方位于 `hv` 根下。

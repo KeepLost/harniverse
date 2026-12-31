@@ -355,6 +355,7 @@ export class PlanModeController extends Service {
 
     ctx.tools.register(defineTool({
       name: EXIT_PLAN_MODE,
+      sdk: { module: 'plan' },
       description: EXIT_DESCRIPTION,
       parameters: {
         plan: { type: 'string', required: true, description: 'The complete plan, as markdown, starting with a # heading that names it.' },

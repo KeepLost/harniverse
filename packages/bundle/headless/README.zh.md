@@ -25,10 +25,13 @@ dsh --profile headless --progress --session-id "$SID" "Continue the review"
 | `--model <id>` | 以 `provider/model` 回答，或默认选择所属提供方下的模型 id |
 | `--permission <mode>` | 将本次运行的文件操作限制在 `read-only`、`workspace-write` 或 `danger-full-access` 以内 |
 | `--timeout <duration>` | 超过正整数个 `ms`、`s`、`m` 或 `h` 后取消运行；不带单位表示秒 |
+| `--tool-plan <plan>` | 让新会话从一份出厂工具方案开始：`development`、`investigation`、`cordis`、`native` 或 `chat` |
 | `--json` / `--progress` | 在 stdout 每行输出一个事件，或在 stderr 输出阶段标签 |
 | `sessions` / `models` | 以一个 JSON 文档列出本 home 可续跑或可选择的内容 |
 
 `--model` 须通过会话的模型策略门槛；预设不允许的模型在任务提交前失败，默认选择和会话记录的模型都不会被改写。`--permission` 只收紧：运行器将它与会话的生效模式比较，新会话取受限的部署默认值，续跑会话取其自身模式。更宽的值是用法错误（`--json` 下为 `INVALID_PERMISSION`）；更窄的值作用于本进程的每次解析，子代理亦不例外。审批始终被拒绝，没有对应参数。`--timeout` 从任务提交时开始计时。到期后根 agent（智能体）被取消，带 `RUN_TIMEOUT` 代码的 `error` 行先于 `final` 行输出，退出码为 1。这三个控制都不写入会话事件、设置或已保存的选择。
+
+`--tool-plan` 把一份出厂工具方案复制进新会话，与 Web 端“未来模式”预设的做法一致：会话记录一条 `tools/plan` 事件，模型经 `hv` SDK 使用方案启用的工具，方案未启用的工具在执行前即被拒绝。`--json` 下，`session` 行之后输出一条 `toolPlan` 行，给出生效的模板、修订号与各成员状态。该参数与 `--session-id` 同时出现时被拒绝（`INVALID_TOOL_PLAN`）：续跑的会话保留其记录的方案，不受参数影响。不带该参数时，新会话照旧不带方案运行。
 
 首词为 `sessions` 或 `models` 的任务会被视为列表调用；此类任务请通过 stdin 送入。
 

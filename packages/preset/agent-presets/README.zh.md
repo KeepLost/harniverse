@@ -58,7 +58,7 @@ subagent 的子 agent 通过 `composeFrom()` 加入其父方的常驻组装，�
 
 有些组合需要一个超出 preset id 的决定：驱动哪个外部 agent，运行在哪个运行时上。这个决定属于拥有它的那一行。预设内的一行从它自己的上下文调用 `ctx.agentPresets.declareChoice`，指明选项 id、标签、它提供的取值 —— 每个都带 `available`，被拒绝时还带原因 —— 以及把人的选择记到该行日后读取之处的 `apply`。名册把该选项归档到这个预设的常驻作用域下，只为这个预设提供：`choices(id)` 确保挂载，每次都重新读取全部取值，使选择器提供的内容随本机而变，并按声明顺序作答。建档请求按选项 id 携带选择；agent 工厂的 `setup` 在 `mount()` 之后把它们交给 `applyChoices`，被拒绝的选择会在那里让建档回滚。今天声明了一个选项的行是 [`acp/agent-acp`](../../acp/agent-acp/README.md#the-agent-a-session-runs)。
 
-名册还拥有 `presetDetail` 投影键：预设的各行为会话头维护的一小段限定语，在预设名之后读取；会话的预设没有记录时为 `undefined`。
+名册还拥有 `presetDetail` 投影键：预设的各行为会话头维护的一小段限定语，在预设名之后读取；会话的预设没有记录时为 `undefined`。旁边的 `toolPlan` 键给出会话运行的工具方案——其 `tools/plan` 记录复制自的模板与已提交的修订号；由 `dsh-agent-tool-presentation` 这一行维护，标题栏的编辑器按钮恰在它有定义时出现。
 
 - `ctx.agentPresets.choices(id?): Promise<readonly AgentPresetChoiceView[]>` 一个预设的各行声明的建档选项，每个取值都在调用时读取。确保该预设的常驻挂载 —— 声明是由各行完成的 —— 并不启动任何 agent、会话或回合；各行未声明任何选项的预设返回空列表。像 `mount()` 一样拒绝已损坏的预设。
 - `ctx.agentPresets.declareChoice(choice: AgentPresetChoice): () => void` 把一个建档选项归档到调用方上下文所在的预设之下，并返回撤销它的处置器。位于所有预设之外的上下文不声明任何东西，得到一个什么都不做的处置器；一个预设对每个选项 id 只声明一次。

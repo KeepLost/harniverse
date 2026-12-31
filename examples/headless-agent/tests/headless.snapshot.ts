@@ -364,6 +364,46 @@ describe('headless stream-json snapshots', () => {
     expect(result.stderr).toBe('')
   }, PRODUCT_PROFILE_PROCESS_TIMEOUT_MS + 15_000)
 
+  it('starts the product headless run on --tool-plan chat, with no tool reaching the model or executing', async () => {
+    let persisted = ''
+    const result = await runLoaderSmoke({
+      label: 'product headless tool plan',
+      tempDirPrefix: 'headless-snapshot-plan-',
+      binScript: dshBinScript,
+      configPath: headlessOverlayPath,
+      binArgs: ['--profile', 'headless', '--patch', headlessOverlayPath, '--json', '--tool-plan', 'chat', 'Use the fixture tool.'],
+      tsconfigPath,
+      prepare: prepareCliMockFixture,
+      inspect: async (cwd) => {
+        const logs = await persistedLogs(cwd, join(cwd, '.dsh', 'sessions'))
+        expect(logs).toHaveLength(1)
+        persisted = logs[0]?.content ?? ''
+      },
+      processTimeoutMs: PRODUCT_PROFILE_PROCESS_TIMEOUT_MS,
+    })
+    const rows = result.stdout.trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
+    expect(rows[0]).toMatchObject({ type: 'session', resumed: false })
+    expect(rows[1]).toMatchObject({ type: 'toolPlan', sessionId: rows[0]?.['sessionId'], template: 'chat', revision: 1 })
+    // Every registered tool is listed and none is enabled: the composition's own tools, under the SDK modules they declare.
+    const members = (rows[1]?.['members'] as { id: string; mode: string; module: string; available: boolean }[])
+    expect(members.length).toBeGreaterThan(0)
+    expect(members.every(member => member.mode === 'disabled' && member.available)).toBe(true)
+    expect(members.find(member => member.id === 'bash')).toMatchObject({ mode: 'disabled', module: 'shell' })
+    expect(members.find(member => member.id === 'read')).toMatchObject({ module: 'files' })
+    // The keyless adapter still names `bash`; the plan enables no tool and no
+    // transport, so the call is refused and the turn completes on the refusal.
+    expect(rows.filter(row => row.type === 'tool_call' || row.type === 'tool_result')).toEqual([
+      { type: 'tool_call', id: 'cli-smoke-call', name: 'bash' },
+      { type: 'tool_result', id: 'cli-smoke-call', status: 'error', code: 'UNKNOWN_TOOL' },
+    ])
+    expect(rows.at(-1)).toMatchObject({ type: 'final', reason: { kind: 'completed' } })
+    // The session records the plan it copied, and the request carried no tool schema.
+    expect(persisted).toContain('"type":"tools/plan"')
+    expect(persisted).toContain('"template":"chat"')
+    expect(persisted).not.toContain('"name":"bash","description"')
+    expect(result.stderr).toBe('')
+  }, PRODUCT_PROFILE_PROCESS_TIMEOUT_MS + 15_000)
+
   it('refuses a --permission wider than the session through the product headless profile command', async () => {
     const result = await runLoaderSmoke({
       label: 'product headless wide permission refusal',

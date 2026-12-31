@@ -8,6 +8,7 @@ import type { SessionsApi } from './sessions.ts'
 import type { HostApi } from './host.ts'
 import type { WorkspaceApi } from './workspace.ts'
 import type { AgentPresetsApi } from './agent-presets.ts'
+import type { ToolsApi } from './tools.ts'
 import type { SkillsApi } from './skills.ts'
 import type { GoalsApi } from './goals.ts'
 import type { SettingsApi } from './settings.ts'
@@ -104,6 +105,8 @@ export interface RpcMethodMap {
   'agentPreset.openDocument': AgentPresetsApi['openDocument']
   'agentPreset.remove': AgentPresetsApi['remove']
   'agentPreset.choices': AgentPresetsApi['choices']
+  'tools.plan': ToolsApi['plan']
+  'tools.applyPlan': ToolsApi['applyPlan']
   'goal.create': GoalsApi['create']
   'goal.edit': GoalsApi['edit']
   'goal.pause': GoalsApi['pause']
@@ -201,6 +204,8 @@ export const RPC_METHOD_CAPABILITIES: { readonly [K in keyof RpcMethodMap]: Auth
   'agentPreset.openDocument': 'harniverse.administer',
   'agentPreset.remove': 'harniverse.administer',
   'agentPreset.choices': 'harniverse.observe',
+  'tools.plan': 'harniverse.observe',
+  'tools.applyPlan': 'harniverse.operate',
   'goal.create': 'harniverse.operate',
   'goal.edit': 'harniverse.operate',
   'goal.pause': 'harniverse.operate',
@@ -298,6 +303,8 @@ export const RPC_METHOD_EFFECTS: { readonly [K in keyof RpcMethodMap]: 'read' | 
   'agentPreset.openDocument': 'read',
   'agentPreset.remove': 'mutate',
   'agentPreset.choices': 'read',
+  'tools.plan': 'read',
+  'tools.applyPlan': 'mutate',
   'goal.create': 'mutate',
   'goal.edit': 'mutate',
   'goal.pause': 'mutate',

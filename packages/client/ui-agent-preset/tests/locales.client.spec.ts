@@ -1,9 +1,26 @@
 /** Web-localized copy for the four shipped presets and file copy for every other row. */
 
 import { describe, expect, it } from 'vitest'
-import { en, presetDisplayText, zh } from '../src/client/locales.ts'
+import { en, presetDisplayText, toolPlanLabel, zh } from '../src/client/locales.ts'
 
 const translate = (bundle: typeof en) => (key: keyof typeof en): string => bundle[key]
+
+describe('tool plan display copy', () => {
+  it.each([
+    ['development', 'toolPlanDevelopment'],
+    ['investigation', 'toolPlanInvestigation'],
+    ['cordis', 'toolPlanCordis'],
+    ['native', 'toolPlanNative'],
+    ['chat', 'toolPlanChat'],
+  ] as const)('localizes the shipped %s plan in English and Chinese', (id, key) => {
+    expect(toolPlanLabel(id, translate(en))).toBe(en[key])
+    expect(toolPlanLabel(id, translate(zh))).toBe(zh[key])
+  })
+
+  it('shows a plan it has no copy for by its id', () => {
+    expect(toolPlanLabel('team-plan', translate(en))).toBe('team-plan')
+  })
+})
 
 describe('preset display copy', () => {
   it.each([

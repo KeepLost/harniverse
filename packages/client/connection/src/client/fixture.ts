@@ -3331,6 +3331,16 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
       }),
     },
 
+    tools: {
+      // No fixture session runs a tool plan: the view is empty and a change is refused.
+      plan: request => ok(request, { sessionId: request.payload.sessionId, plan: null }),
+      applyPlan: request => err(request, {
+        code: 'tools-plan-invalid',
+        message: `tools: session "${request.payload.sessionId}" runs without a tool plan`,
+        details: { sessionId: request.payload.sessionId },
+      }),
+    },
+
     skills: {
       list: (request) => {
         const missing = requireSession(request)
@@ -3805,6 +3815,8 @@ export class FixtureApiClient extends AbstractApiClient {
       case 'agentPreset.openDocument': return this.fixtureApi.agentPresets.openDocument(request, new AbortController().signal)
       case 'agentPreset.remove': return this.fixtureApi.agentPresets.remove(request)
       case 'agentPreset.choices': return this.fixtureApi.agentPresets.choices(request)
+      case 'tools.plan': return this.fixtureApi.tools.plan(request)
+      case 'tools.applyPlan': return this.fixtureApi.tools.applyPlan(request)
       case 'goal.create': return this.fixtureApi.goals.create(request)
       case 'goal.edit': return this.fixtureApi.goals.edit(request)
       case 'goal.pause': return this.fixtureApi.goals.pause(request)

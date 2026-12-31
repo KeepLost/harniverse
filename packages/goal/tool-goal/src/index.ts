@@ -209,6 +209,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'get_goal',
+    sdk: { module: 'goals' },
     description: GET_DESCRIPTION,
     parameters: {},
     output: GOAL_OUTPUT,
@@ -221,6 +222,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'create_goal',
+    sdk: { module: 'goals' },
     description: CREATE_DESCRIPTION,
     parameters: {
       objective: {
@@ -248,6 +250,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'update_goal',
+    sdk: { module: 'goals' },
     description: 'Update the exact current goal revision. edit and resume require a direct '
       + 'top-level human request. pause, complete, and blocked also work during an automatic '
       + 'continuation of the current goal. blocked is rejected before the configured minimum round count; the model remains '

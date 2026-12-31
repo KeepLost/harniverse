@@ -28,7 +28,9 @@ Status: implemented
 
 **控制请求。** 重构对话的工具无法在请求它的程序内部运行。在处于方案上的会话中，从程序里调用 `context_compact` 会校验参数、为每次调用排入一个请求，并答复该请求将在下一次模型请求之前运行；`agent/request` 监听器在该边界清空队列，并为每个请求注入一条持久报告，失败也包含在内。在工具方案之外，嵌套调用保持拒绝，直接调用仍像以前一样立即运行。方案禁用了 `todo_write` 的会话永远不会因未完成的清单而自动续跑。
 
-**预设。** `preset.yml` 可以命名 `extends`；基础预设的文件被挂载，扩展预设自己的每一条完整行替换同 id 的基础行，或插入到基础行之后。`future` 预设扩展 `standard`，并以 `future` 模式加入 `tool-presentation` 行；该行声明模板（默认 `development`，另有 `investigation`、`cordis`、`native`、`chat`）、安装投影，并把方案作为创建选项 `toolPlan` 提供。`standard`、`code`、`cordis`、`minimal`、`orchestrator` 与 `acp` 继续为已经运行在其上的会话挂载。
+**预设。** `preset.yml` 可以命名 `extends`；基础预设的文件被挂载，扩展预设自己的每一条完整行替换同 id 的基础行，或插入到基础行之后。`future` 预设扩展 `standard`，并以 `future` 模式加入 `tool-presentation` 行；该行声明模板（默认 `development`，另有 `investigation`、`cordis`、`native`、`chat`）、安装投影、维护 `toolPlan` 会话投影（从 `tools/plan` 记录读取的模板与已提交修订号），并把方案作为创建选项 `toolPlan` 提供。模板是本包的 `./plans` 数据入口（`PLAN_TEMPLATES`），而不是插件入口上的值，因为 Headless 组合通过 `--tool-plan` 提供同一组模板而不挂载该行；运行器为这一个 Agent 的作用域声明模板并复制指定的那份，且拒绝该参数与 `--session-id` 同时出现。每个出厂工具用 `sdk.module` 声明自己的 SDK 模块（`defineTool` 透传该选项）；未声明的工具位于 `hv` 根下，不再有按名字查的默认表。`standard`、`code`、`cordis`、`minimal`、`orchestrator` 与 `acp` 继续为已经运行在其上的会话挂载。
+
+**经线路的管理。** `toolPlan` 把选择未点名的已注册工具列为 `disabled`，因此该视图正是这类工具变得可见、可被启用的地方。`tools.plan` 承载读取或预览，`tools.applyPlan` 承载提交；注册表的冲突是 `tools-plan-conflict`，宿主没有活 Agent 的会话是 `session-not-found`，`dsh-client-ui-agent-preset` 的 Web 编辑器把它显示为冷会话暂时不能更改方案的原因。更改 id 就是序列化后的草稿，因此对同一更改的重试提交会被识别，且同一 id 从不指向其他内容。
 
 **稳定的作业标识。** 有属主的作业标识按属主会话在整个进程内计数，因此重建的注册表——或恢复时重建的 Agent——会延续序列而不是重新签发 `bash-1`；过期引用永远不会到达属主此后启动的作业。无属主的作业按注册表计数，过期标识最多别名到无属主作业，而任何调用方本来就能读取它。标识随进程重启。
 
@@ -56,6 +58,6 @@ Status: implemented
 
 `tools/plan` 会话事件是新增且只增的：`SESSION_FORMAT_VERSION` 保持 `0`，该事件只记日志（`deriveMessages()` 忽略它），不认识它的读取者在既有 `ignorable` 策略下跳过它，没有任何既有事件改变形状。模型所见仍可重建，因为注册表执行的正是该事件记录的选择。持久化目录列出了该事件；会话契约摘要基线记录了这次新增。
 
-`future` 预设是可选的：没有任何默认被切换；验收矩阵中需要 Web 方案编辑器、Headless 方案选择以及 121 MB 长会话门禁的条目没有在这里交付。它们仍是把新会话切换到 `future`、以及日后移除 `standard`、`code` 与 `cordis` 的破坏性变更的前提条件。除 `chat` 外的每个模板都要求 `future` 会话具备 `@deepseek-ai/dsh-ptc-runtime-node`。外部 MCP 工具在方案上只能通过 SDK 到达；提供方未声明 SDK 模块的成员归入一个进程内默认分组。
+`future` 预设是可选的：没有任何默认被切换。Web 方案编辑器、Headless 方案选择以及 16,000 轮长会话作业（121 MB 日志，即事故形态，在独立 runner 上沿用同一 3 秒发送预算）已交付；验收矩阵中逐包拆分工具注册与会话行为以及 HMR 残留检查的条目没有交付。它们仍是把新会话切换到 `future`、以及日后移除 `standard`、`code` 与 `cordis` 的破坏性变更的前提条件。除 `chat` 外的每个模板都要求 `future` 会话具备 `@deepseek-ai/dsh-ptc-runtime-node`。外部 MCP 工具在方案上只能通过 SDK 到达；提供方未声明 SDK 模块的成员位于 `hv` 根下。
 
 验证：`core/tools` 覆盖审批前的失败关闭路径、伪造的嵌套调用、复制后的模板不受后续编辑影响、重新绑定与方案更改后的过期审批、不发布的预览、幂等提交、修订与目录冲突、分叉恢复，以及导航投影的顺序、常驻划分与外部来源。`agent-tool-presentation` 通过 Loader 启动真实组合，`future` 预设与旧预设并存：默认方案、声明的选项、零工具的 chat 方案、无运行时时拒绝创建，以及旧预设不受影响。`ptc-runtime-node` 运行真实 QuickJS 客户，覆盖隔离、引导导航、状态重置、内存释放、包含审批等待与忙循环的截止时间、中止后无迟到派发，以及并发 worker 的销毁。`mcp-client` 覆盖真实 stdio 服务器上的 draft-07 `$schema` 契约、无碰撞别名、过期定义与提供方身份；`agent-presets` 覆盖带嵌套覆盖的 `extends`、基础文件编辑后的代刷新与断裂的链；`tool-compaction` 覆盖排队的控制请求及其报告；`jobs` 覆盖跨注册表生命周期的过期与越权引用。

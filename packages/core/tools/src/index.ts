@@ -31,7 +31,7 @@ import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import { resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm/content'
 import { projectBindingSchema, renderToolsSdk } from './ts-types.ts'
 import type { ToolSdkSchema } from './ts-types.ts'
-import { defaultSdkModule, readPlanSelection, resolveMembers, templateMembers } from './plan.ts'
+import { readPlanSelection, resolveMembers, templateMembers } from './plan.ts'
 import type { ToolPlanDraft, ToolPlanEventData, ToolPlanMember, ToolPlanMemberView, ToolPlanSelection, ToolPlanTemplate, ToolPlanView } from './plan.ts'
 import { navigation } from './navigation.ts'
 import type { NavigationEntry, ToolNavigation } from './navigation.ts'
@@ -1214,7 +1214,7 @@ export class ToolRuntime extends Service {
       if (member.mode === 'disabled') continue
       const definition = view.visible.get(member.name)
       if (definition === undefined) continue
-      entries.push({ definition, module: definition.sdk?.module ?? defaultSdkModule(member.name), resident: member.mode === 'resident' })
+      entries.push({ definition, module: definition.sdk?.module ?? '', resident: member.mode === 'resident' })
     }
     return entries
   }
@@ -1297,12 +1297,18 @@ export class ToolRuntime extends Service {
       template,
       members,
     }
+    // A registered tool the selection does not name is disabled, and the
+    // management view is where it becomes visible; the transport is reached
+    // through the presentation and is never a member.
+    const listed = new Set(members.map(member => member.name))
+    const unlisted = [...registered.keys()].filter(name => !listed.has(name) && name !== RUN_CODE_NAME)
     return {
       revision: preview.revision,
       catalog: this.catalogOf(registered),
       template,
       templates: plans.map(candidate => candidate.id),
-      members: members.map(member => this.memberView(member, registered)),
+      members: [...members.map(member => this.memberView(member, registered)),
+        ...unlisted.map(name => this.memberView({ name, mode: 'disabled', native: false }, registered))],
       bytes: this.headerBytes(preview, registered),
       headerChanged: draft !== undefined && !this.sameHeader(state.selection, preview, registered),
       running: (this.inFlight.get(agent) ?? 0) > 0,

@@ -1087,7 +1087,7 @@ Source: [`packages/core/session/src/types.ts:387`](../packages/core/session/src/
 'tool/code-dispatch': CodeDispatchEventData
 ```
 
-Source: [`packages/core/tools/src/types.ts:62`](../packages/core/tools/src/types.ts)
+Source: [`packages/core/tools/src/types.ts:65`](../packages/core/tools/src/types.ts)
 
 <a id="toolcode-dispatch-start--log-only"></a>
 
@@ -1110,7 +1110,7 @@ Source: [`packages/core/tools/src/types.ts:62`](../packages/core/tools/src/types
 'tool/code-dispatch-start': CodeDispatchStartEventData
 ```
 
-Source: [`packages/core/tools/src/types.ts:44`](../packages/core/tools/src/types.ts)
+Source: [`packages/core/tools/src/types.ts:47`](../packages/core/tools/src/types.ts)
 
 <a id="toolresult--surface"></a>
 
@@ -1225,7 +1225,7 @@ Source: [`packages/workflow/tool-workflow/src/types.ts:47`](../packages/workflow
 'tools/plan': ToolPlanEventData
 ```
 
-Source: [`packages/core/tools/src/types.ts:75`](../packages/core/tools/src/types.ts)
+Source: [`packages/core/tools/src/types.ts:78`](../packages/core/tools/src/types.ts)
 
 ### `turn/*`
 

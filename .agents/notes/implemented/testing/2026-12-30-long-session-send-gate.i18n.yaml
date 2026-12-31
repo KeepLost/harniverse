@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/testing/2026-12-30-long-session-send-gate.md
-2026-12-30-long-session-send-gate.md: 78dbd863f3540bfc5f2eb074b073251decb1b1aa
-2026-12-30-long-session-send-gate.zh.md: 413423a4f46171f7428af8b0733f17d8936cd5ad
+2026-12-30-long-session-send-gate.md: 5f7fadc935624b5c144c35caae1eff1e775437b3
+2026-12-30-long-session-send-gate.zh.md: 26b37e35fa0aec68cca4a7760dcd5ff966028c49

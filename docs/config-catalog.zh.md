@@ -411,7 +411,7 @@ export interface Config {
 
 Depends on: [`ToolPresentationMode`](subsystems/tools.md)
 
-Source: [`packages/core/agent-tool-presentation/src/index.ts:49`](../packages/core/agent-tool-presentation/src/index.ts)
+Source: [`packages/core/agent-tool-presentation/src/index.ts:52`](../packages/core/agent-tool-presentation/src/index.ts)
 
 <a id="deepseek-aidsh-api-browser-controller"></a>
 
@@ -1320,7 +1320,7 @@ Source: [`packages/monitor/governor/src/types.ts:209`](../packages/monitor/gover
 
 ## `@deepseek-ai/dsh-headless`
 
-Requires: `agentDefaultModel` · `agents` · `sessions` · `sandboxPolicy` · `approval` · `modelPolicy`
+Requires: `agentDefaultModel` · `agents` · `sessions` · `sandboxPolicy` · `approval` · `modelPolicy` · `tools`
 
 ```ts config-catalog
 /** Plugin config: the invocation resolved from this app's injected provider service. */
@@ -1344,6 +1344,8 @@ export interface HeadlessStartupValues {
   permission?: HeadlessPermission
   /** Whole milliseconds the task interval may take, counted from submission. */
   timeoutMs?: number
+  /** Shipped tool plan a fresh session starts on; refused together with `--session-id`. */
+  toolPlan?: string
 }
 
 /** What one invocation asks for: answer the task, or list sessions or models as one JSON document. */
@@ -1353,7 +1355,7 @@ export type HeadlessOperation = 'run' | 'sessions' | 'models'
 export type HeadlessPermission = 'read-only' | 'workspace-write' | 'danger-full-access'
 ```
 
-Source: [`packages/bundle/headless/src/index.ts:45`](../packages/bundle/headless/src/index.ts)
+Source: [`packages/bundle/headless/src/index.ts:47`](../packages/bundle/headless/src/index.ts)
 
 <a id="deepseek-aidsh-hooks-claude-code"></a>
 
@@ -4307,7 +4309,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/shell/tool-bash-persistent/src/index.ts:412`](../packages/shell/tool-bash-persistent/src/index.ts)
+Source: [`packages/shell/tool-bash-persistent/src/index.ts:413`](../packages/shell/tool-bash-persistent/src/index.ts)
 
 <a id="deepseek-aidsh-tool-compaction-history"></a>
 
@@ -4614,7 +4616,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/shell/tool-pwsh-persistent/src/index.ts:412`](../packages/shell/tool-pwsh-persistent/src/index.ts)
+Source: [`packages/shell/tool-pwsh-persistent/src/index.ts:413`](../packages/shell/tool-pwsh-persistent/src/index.ts)
 
 <a id="deepseek-aidsh-tool-ralph"></a>
 
@@ -4712,7 +4714,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/fs/tool-str-replace-editor/src/index.ts:627`](../packages/fs/tool-str-replace-editor/src/index.ts)
+Source: [`packages/fs/tool-str-replace-editor/src/index.ts:628`](../packages/fs/tool-str-replace-editor/src/index.ts)
 
 <a id="deepseek-aidsh-tool-subagent"></a>
 

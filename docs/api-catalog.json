@@ -422,6 +422,18 @@
       "stability": "stable"
     },
     {
+      "method": "tools.plan",
+      "requiredCapability": "harniverse.observe",
+      "effect": "read",
+      "stability": "stable"
+    },
+    {
+      "method": "tools.applyPlan",
+      "requiredCapability": "harniverse.operate",
+      "effect": "mutate",
+      "stability": "stable"
+    },
+    {
       "method": "goal.create",
       "requiredCapability": "harniverse.operate",
       "effect": "mutate",
@@ -740,6 +752,9 @@
     "usage-unavailable",
     "usage-request-rejected",
     "session-search-rejected",
+    "tools-unavailable",
+    "tools-plan-invalid",
+    "tools-plan-conflict",
     "job-output-unavailable",
     "artifact-unavailable"
   ]

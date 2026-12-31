@@ -380,6 +380,7 @@ function registerPersistentPwsh(ctx: Context, config: ResolvedConfig): void {
 
   ctx.tools.register(defineTool({
     name: 'pwsh',
+    sdk: { module: 'shell' },
     description: config.description,
     parameters: {
       command: {

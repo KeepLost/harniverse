@@ -19,6 +19,7 @@ import AgentPresets from '@deepseek-ai/dsh-agent-presets'
 import { CallId } from '@deepseek-ai/dsh-llm'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionProjection from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { RUN_CODE_NAME } from '@deepseek-ai/dsh-tools'
 import { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
@@ -68,6 +69,7 @@ async function harness(dir: string, runtime = true): Promise<Context> {
   await ctx.plugin(SessionStore)
   await ctx.plugin(SystemPrompt, { persona: '' })
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(SessionProjection)
   if (runtime) await ctx.plugin(StubRuntime)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(AgentLoop, { agents: [] })
@@ -106,6 +108,20 @@ describe('the future presentation', () => {
     // tool the template never named, so the session did not inherit it.
     expect(ctx.tools.selection(agent)).toMatchObject({ revision: 1, template: 'development' })
     expect(names(ctx, agent)).toEqual(['read', RUN_CODE_NAME, 'write'])
+    // The header reads the plan's identity from the log, so it stays right for a cold session too.
+    expect(ctx.sessionProjections.snapshot(agent.session).values.toolPlan).toEqual({ template: 'development', revision: 1 })
+    const { revision, catalog } = ctx.tools.toolPlan(agent)!
+    ctx.tools.applyToolPlan(agent, { template: '', revision, catalog, changeId: 'c1', overrides: [{ id: 'later', mode: 'demand', native: false }] })
+    expect(ctx.sessionProjections.snapshot(agent.session).values.toolPlan).toEqual({ template: 'development', revision: 2 })
+    const members = ctx.tools.toolPlan(agent)!.members
+    expect(members.filter(member => ['read', 'write', 'later'].includes(member.id)).map(member => [member.id, member.mode])).toEqual([
+      ['read', 'resident'], ['write', 'resident'], ['later', 'demand'],
+    ])
+    // A registered tool the selection never named is listed as disabled, not hidden.
+    expect(members).toHaveLength(ctx.tools.selection(agent)!.members.length)
+    // Every other event leaves the projection alone.
+    ctx.emit('session/event', agent.session, { seq: 99, time: 0, type: 'turn/start', data: { turn: 1 } })
+    expect(ctx.sessionProjections.snapshot(agent.session).values.toolPlan).toEqual({ template: 'development', revision: 2 })
     const assembly = await ctx.systemPrompt.assemble({ scope: agent })
     expect(assembly.tools.map(tool => tool.name)).toEqual([RUN_CODE_NAME])
     expect(assembly.sections.find(section => section.name === 'tools:sdk')?.text).toContain('`hv.files.read(')
@@ -128,6 +144,8 @@ describe('the future presentation', () => {
     expect(ctx.tools.selection(plain)).toBeUndefined()
     expect(JSON.stringify(names(ctx, plain))).toBe(JSON.stringify(['later', 'read', 'write']))
     expect(await call(ctx, plain, 'read')).toBe('ok:read')
+    // A session that records no plan shows none, however many other events it holds.
+    expect(ctx.sessionProjections.snapshot(plain.session).values.toolPlan).toBeUndefined()
 
     const bare = await harness(dir, false)
     // The templates are declared without a runtime, so the scope is planned

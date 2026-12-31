@@ -32,6 +32,9 @@ import type { ToolPresentationMode } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-tools'
 // Type-only: brings the `ctx.agentPresets` Context merge into this program.
 import type {} from '@deepseek-ai/dsh-agent-presets'
+import type {} from '@deepseek-ai/dsh-agent-presets/types'
+import type {} from '@deepseek-ai/dsh-session-projection'
+import { z as zod } from 'zod'
 import { DEFAULT_TOOL_PLAN, PLAN_TEMPLATES, TOOL_PLAN_CHOICE } from './plans.ts'
 
 /** Cordis plugin name. */
@@ -100,6 +103,20 @@ function presentFuture(ctx: Context): void {
   // leaves it with no reachable tool rather than with every tool.
   // The registry projects each planned scope into the `hv` SDK itself.
   ctx.tools.presentPlans(PLAN_TEMPLATES)
+  // The session header reads the plan's identity from the record, so a cold
+  // session shows it as truthfully as a live one.
+  ctx.inject(['sessionProjections'], (projectionCtx: Context) => {
+    // The state is plain JSON (`null` until the session records a plan) so a
+    // checkpoint stays lossless; the view turns that into `undefined`.
+    projectionCtx.sessionProjections.register<'toolPlan', { readonly template: string; readonly revision: number } | null>({
+      key: 'toolPlan',
+      schema: zod.object({ template: zod.string(), revision: zod.number().int().min(1) }).optional(),
+      init: () => null,
+      apply: (state, event) => event.type === 'tools/plan' ? { template: event.data.template, revision: event.data.revision } : state,
+      view: state => state ?? undefined,
+      stateVersion: 1,
+    })
+  })
   // The roster is optional: without it no creation choice is offered and a
   // session starts on the default template.
   ctx.inject(['agentPresets'], (rosterCtx: Context) => {

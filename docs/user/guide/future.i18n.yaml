@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/guide/future.md
-future.md: b867f6140797a70cefd32401fe27b425b9892180
-future.zh.md: 63320cb68754a90e2effc5c261133d105e6511e8
+future.md: e41568e5a9dd3cf2c3847e407d3ea39ef5609e8b
+future.zh.md: 76fe5dfc866fda93738d59d7a9fc59e075f08b74

@@ -65,6 +65,7 @@ import {
   agentPresetCopyValueSchema, agentPresetListValueSchema, agentPresetOpenDocumentValueSchema,
   agentPresetChoicesValueSchema, agentPresetReadValueSchema, agentPresetRemoveValueSchema,
 } from '../api/agent-presets.schema.ts'
+import { toolsApplyPlanValueSchema, toolsPlanValueSchema } from '../api/tools.schema.ts'
 import {
   goalCreateValueSchema,
   goalEditValueSchema,
@@ -228,6 +229,10 @@ export interface IApiClient {
     remove(payload: RequestPayload<'agentPreset.remove'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'agentPreset.remove'>>>
     choices(payload: RequestPayload<'agentPreset.choices'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'agentPreset.choices'>>>
   }
+  tools: {
+    plan(payload: RequestPayload<'tools.plan'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'tools.plan'>>>
+    applyPlan(payload: RequestPayload<'tools.applyPlan'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'tools.applyPlan'>>>
+  }
   events: {
     mux(payload: Parameters<ApiProxy['events']['mux']>[0]['payload'], signal: AbortSignal, onOpen?: () => void, onAuthenticated?: (identity: AuthenticationPrincipalIdentity) => void): AsyncIterable<RpcRequest<MuxFrame>>
     host(payload: Parameters<ApiProxy['events']['host']>[0]['payload'], signal: AbortSignal, onOpen?: () => void, onAuthenticated?: (identity: AuthenticationPrincipalIdentity) => void): AsyncIterable<RpcRequest<HostFrame>>
@@ -345,6 +350,8 @@ const UNARY_VALUE_SCHEMAS: { [K in keyof RpcMethodMap]: z.ZodType<Wire<ResponseV
   'agentPreset.openDocument': agentPresetOpenDocumentValueSchema,
   'agentPreset.remove': agentPresetRemoveValueSchema,
   'agentPreset.choices': agentPresetChoicesValueSchema,
+  'tools.plan': toolsPlanValueSchema,
+  'tools.applyPlan': toolsApplyPlanValueSchema,
   'goal.create': goalCreateValueSchema,
   'goal.edit': goalEditValueSchema,
   'goal.pause': goalPauseValueSchema,
@@ -757,6 +764,11 @@ export abstract class AbstractApiClient implements IApiClient {
     openDocument: (payload, signal) => this.callUnary('agentPreset.openDocument', payload, signal),
     remove: (payload, signal) => this.callUnary('agentPreset.remove', payload, signal),
     choices: (payload, signal) => this.callUnary('agentPreset.choices', payload, signal),
+  }
+
+  readonly tools: IApiClient['tools'] = {
+    plan: (payload, signal) => this.callUnary('tools.plan', payload, signal),
+    applyPlan: (payload, signal) => this.callUnary('tools.applyPlan', payload, signal),
   }
 
   readonly goals: IApiClient['goals'] = {

@@ -380,6 +380,7 @@ function registerPersistentBash(ctx: Context, config: ResolvedConfig): void {
 
   ctx.tools.register(defineTool({
     name: 'bash',
+    sdk: { module: 'shell' },
     description: config.description,
     parameters: {
       command: {

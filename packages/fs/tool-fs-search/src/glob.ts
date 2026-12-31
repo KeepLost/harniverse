@@ -395,6 +395,7 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
     : `a larger result returns the first ${caps.maxResults} paths of the listing`
   const tool = defineTool({
     name: 'glob',
+    sdk: { module: 'files' },
     description: 'Find files whose paths match a glob pattern. Returns matching file paths — never directories — '
       + 'including hidden files, and skipping files the project ignores (.gitignore, .ignore) unless respectIgnore is false (VCS metadata directories are always excluded). '
       + `Up to ${caps.maxResults} paths come back in an unspecified order unless sort is set; ${overCapDescription}, `

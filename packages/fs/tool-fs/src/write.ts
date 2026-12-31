@@ -68,6 +68,7 @@ export function applyWriteTool(ctx: Context, sandbox: FsSandboxController): void
 
   ctx.tools.register(defineTool({
     name: 'write',
+    sdk: { module: 'files' },
     description: 'Create or fully replace a text file.',
     parameters: {
       file_path: { type: 'string', required: true, description: 'Path to write, resolved by the filesystem backend.' },

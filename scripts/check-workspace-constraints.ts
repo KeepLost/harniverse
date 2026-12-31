@@ -201,6 +201,9 @@ function expectedDshPackageFiles(manifest: PackageManifest): readonly string[] {
     ...manifest.exports?.['./process'] ? ['lib/process.js', 'lib/persistent-process.js'] : [],
     // The restricted guest is a worker-thread entry bundled beside the service.
     ...manifest.exports?.['./restricted-worker'] ? ['lib/restricted-worker.js'] : [],
+    // The tool presentation's shipped plan templates are a data subpath the
+    // headless composition reads without mounting the row.
+    ...manifest.exports?.['./plans'] ? ['lib/plans.js'] : [],
     ...manifest.exports?.['./locale/*.json'] ? ['locale/*.json'] : [],
     // The SSH package's wire protocol and schema subpaths must stay module-
     // singleton-compatible with the bundled connection entry (RemoteOperationError

@@ -25,6 +25,7 @@ export const inject = ['tools', 'subagents']
 export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'subagent_message',
+    sdk: { module: 'subagents' },
     description:
       'Send a message to a background subagent you started, by its session id. A working subagent reads it at '
       + 'its next step, so the message can redirect the turn already running; an idle one starts a new turn with '
@@ -79,6 +80,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'subagent_interrupt',
+    sdk: { module: 'subagents' },
     description:
       'Request cancellation of a background subagent\'s current turn by its session id. The target may be your '
       + 'direct child or a deeper agent created under you. Only the current turn stops: messages already '

@@ -81,6 +81,7 @@ function jobSettings({ kind: _kind, ...settings }: Extract<ScheduleTarget, { kin
 export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'schedule_create',
+    sdk: { module: 'schedule' },
     description: 'Schedule a prompt. Choose exactly one of run_at, after_minutes, local_time, cron or rrule. To copy a task, supply its settings from schedule_list. Returns a new id and first run.',
     parameters: {
       prompt: { type: 'string', required: true, description: 'Prompt to deliver at the scheduled time.' },
@@ -149,6 +150,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'schedule_list',
+    sdk: { module: 'schedule' },
     description: 'List tasks across sessions, earliest first, with ids and settings. Optionally filter by name.',
     parameters: { name: { type: 'string', description: 'Case-insensitive substring of the task name.' } },
     isConcurrencySafe: () => true,
@@ -220,6 +222,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'schedule_update',
+    sdk: { module: 'schedule' },
     description: 'Edit a task across sessions, retaining its id and history. Change name, prompt, status or replace timing with one of run_at, after_minutes, local_time, cron or rrule. Target and context are fixed. Alternatively run a job immediately and get its delivery status.',
     parameters: {
       schedule_id: { type: 'string', required: true, description: 'Schedule id from schedule_create or schedule_list.' },
@@ -287,6 +290,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'schedule_delete',
+    sdk: { module: 'schedule' },
     description: 'Cancel a scheduled task by id across sessions. Returns whether it was removed.',
     parameters: {
       schedule_id: { type: 'string', required: true, description: 'Schedule id from schedule_create or schedule_list.' },

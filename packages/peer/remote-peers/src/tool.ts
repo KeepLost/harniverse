@@ -189,6 +189,7 @@ export function registerRemoteHostTool(ctx: Context, service: RemotePeersProvide
   })
   ctx.tools.register(defineTool({
     name: toolName,
+    sdk: { module: 'network' },
     description: DESCRIPTION,
     parameters: {
       action: {

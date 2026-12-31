@@ -31,6 +31,9 @@ import type { AgentPresetLabelInjected } from './AgentPresetLabel.tsx'
 import { AgentPresetRow } from './AgentPresetRow.tsx'
 import type { AgentPresetRowInjected } from './AgentPresetRow.tsx'
 import { AgentPresetSeat } from './AgentPresetSeat.tsx'
+import { ToolPlanButton } from './ToolPlanDialog.tsx'
+import type { ToolPlanInjected } from './ToolPlanDialog.tsx'
+import { ToolPlanController } from './tool-plan-store.ts'
 import type { AgentPresetSeatInjected } from './AgentPresetSeat.tsx'
 import { AgentPresetSection } from './AgentPresetSection.tsx'
 import type { AgentPresetSectionInjected } from './AgentPresetSection.tsx'
@@ -45,6 +48,8 @@ export type { AgentPresetLabelInjected, AgentPresetLabelProps } from './AgentPre
 export type { AgentPresetRowInjected, AgentPresetRowProps } from './AgentPresetRow.tsx'
 export type { AgentPresetSeatInjected, AgentPresetSeatProps } from './AgentPresetSeat.tsx'
 export type { AgentPresetSectionInjected, AgentPresetSectionProps } from './AgentPresetSection.tsx'
+export type { ToolPlanButtonProps, ToolPlanDialogProps, ToolPlanInjected } from './ToolPlanDialog.tsx'
+export type { ToolPlanMemberMode, ToolPlanMemberView, ToolPlanOverride, ToolPlanState, ToolPlanView } from './tool-plan-store.ts'
 export type {
   AgentPresetAsking, AgentPresetChoiceOption, AgentPresetChoiceValueOption, AgentPresetSeatState, SeatSessionSummary,
 } from './seat-store.ts'
@@ -184,6 +189,27 @@ export function apply(ctx: ClientContext): void {
       load: () => controller.load(),
     })
 
+    // The tool plan editor belongs to the open session, so it lives with the
+    // header label: one controller, one open editor at a time.
+    const plan = new ToolPlanController(api)
+    const planPrincipal = {
+      active: () => plan.store.getSnapshot().status !== 'idle',
+      reset: () => { plan.reset() },
+      load: () => Promise.resolve(),
+      reload: false,
+    }
+    principalConsumers.add(planPrincipal)
+    const planInjected = (): ToolPlanInjected => ({
+      hooks: { toolPlan: plan.store },
+      open: (id: string) => plan.open(id),
+      close: () => { plan.close() },
+      load: () => plan.load(),
+      setTemplate: (template: string) => plan.setTemplate(template),
+      setMember: (id: string, mode, native) => plan.setMember(id, mode, native),
+      resetModule: (module: string) => plan.resetModule(module),
+      apply: () => plan.apply(),
+    })
+
     scope.effect(() => {
       // Connecting a workspace either creates a blank session or reuses one,
       // and either way the chip's pick predates it — so the stage is applied
@@ -224,6 +250,13 @@ export function apply(ctx: ClientContext): void {
         locale: 'settings.agentPreset',
         inject: labelInjected,
       }, AgentPresetLabel)
+      const editor = scope.slots.register({
+        name: 'conversation.session.header.actions',
+        id: 'tool-plan',
+        order: -9,
+        locale: 'settings.agentPreset',
+        inject: planInjected,
+      }, ToolPlanButton)
       return () => {
         stop()
         settingsMoved()
@@ -231,7 +264,9 @@ export function apply(ctx: ClientContext): void {
         creatorDraft = undefined
         chip()
         label()
+        editor()
         principalConsumers.delete(seatPrincipal)
+        principalConsumers.delete(planPrincipal)
       }
     }, 'ui-agent-preset: new-session chip and header label')
   })

@@ -1090,7 +1090,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 'tool/code-dispatch': CodeDispatchEventData
 ```
 
-来源：[`packages/core/tools/src/types.ts:62`](../packages/core/tools/src/types.ts)
+来源：[`packages/core/tools/src/types.ts:65`](../packages/core/tools/src/types.ts)
 
 <a id="toolcode-dispatch-start--log-only"></a>
 
@@ -1113,7 +1113,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 'tool/code-dispatch-start': CodeDispatchStartEventData
 ```
 
-来源：[`packages/core/tools/src/types.ts:44`](../packages/core/tools/src/types.ts)
+来源：[`packages/core/tools/src/types.ts:47`](../packages/core/tools/src/types.ts)
 
 <a id="toolresult--surface"></a>
 
@@ -1228,7 +1228,7 @@ Source: [`packages/context/context-reset/src/types.ts:22`](../packages/context/c
 'tools/plan': ToolPlanEventData
 ```
 
-来源：[`packages/core/tools/src/types.ts:75`](../packages/core/tools/src/types.ts)
+来源：[`packages/core/tools/src/types.ts:78`](../packages/core/tools/src/types.ts)
 
 ### `turn/*`
 

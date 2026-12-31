@@ -73,7 +73,7 @@ import {
   SETTINGS_NAMESPACE as AGENT_PRESET_SETTINGS_NAMESPACE, UnknownPresetChoiceError, UnknownPresetError,
 } from '@deepseek-ai/dsh-agent-presets'
 import type { AgentPresetChoices } from '@deepseek-ai/dsh-agent-presets'
-import type {} from '@deepseek-ai/dsh-tools'
+import type { ToolPlanView } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-api-terminal-controller'
 import type {} from '@deepseek-ai/dsh-api-browser-controller'
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
@@ -773,6 +773,45 @@ function err<T>(request: RpcRequest<unknown>, error: RpcError): RpcResponse<T> {
     rpcId: request.rpcId,
     result: { ok: false, error },
     ...(request.requestId === undefined ? {} : { requestId: request.requestId }),
+  }
+}
+
+/** The value `tools.plan` answers: a session may run without a plan. */
+type ToolPlanReadValue = { sessionId: SessionId; plan: ToolPlanView | null }
+
+/** The value `tools.applyPlan` answers: a commit returns the plan it produced. */
+type ToolPlanWriteValue = { sessionId: SessionId; plan: ToolPlanView }
+
+/** Answer one plan call, turning the registry's refusal into the wire's error. */
+function planAnswer<T>(request: RpcRequest<unknown>, answer: () => RpcResponse<T>): RpcResponse<T> {
+  try {
+    return answer()
+  } catch (error: unknown) {
+    const sessionId = (request.payload as { sessionId: SessionId }).sessionId
+    return err<T>(request, planRefusal(sessionId, error))
+  }
+}
+
+/** The refusal for a session the host holds no live agent for. */
+function notAttached(sessionId: SessionId): RpcError {
+  return { code: 'session-not-found', message: `session "${sessionId}" not found (not attached)`, details: { sessionId } }
+}
+
+/** The refusal for a deployment that composes no tool registry. */
+function noToolRegistry(sessionId: SessionId): RpcError {
+  return { code: 'tools-unavailable', message: 'this host composes no tool registry, so no session runs a tool plan', details: { sessionId } }
+}
+
+/**
+ * The RPC refusal a tool plan failure becomes. The registry words a stale
+ * draft as a conflict; every other refusal is an invalid draft.
+ */
+function planRefusal(sessionId: SessionId, error: unknown): RpcError {
+  const message = error instanceof Error ? error.message : String(error)
+  return {
+    code: /^tools: tool plan change .* conflicts:/u.test(message) ? 'tools-plan-conflict' : 'tools-plan-invalid',
+    message,
+    details: { sessionId },
   }
 }
 
@@ -6562,6 +6601,30 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         } catch (error: unknown) {
           return err(request, presetError(agentPreset, error))
         }
+      },
+    },
+
+    tools: {
+      // The registry decides what a plan holds and when a change conflicts;
+      // this surface looks the session up and carries the answer.
+      plan(request) {
+        const { sessionId, draft } = request.payload
+        const tools = ctx.get('tools')
+        const agent = ctx.agents.get(sessionId)
+        const response = tools === undefined ? err<ToolPlanReadValue>(request, noToolRegistry(sessionId))
+          : agent === undefined ? err<ToolPlanReadValue>(request, notAttached(sessionId))
+            : planAnswer(request, () => ok<ToolPlanReadValue>(request, { sessionId, plan: tools.toolPlan(agent, draft) ?? null }))
+        return Promise.resolve(response)
+      },
+
+      applyPlan(request) {
+        const { sessionId, draft } = request.payload
+        const tools = ctx.get('tools')
+        const agent = ctx.agents.get(sessionId)
+        const response = tools === undefined ? err<ToolPlanWriteValue>(request, noToolRegistry(sessionId))
+          : agent === undefined ? err<ToolPlanWriteValue>(request, notAttached(sessionId))
+            : planAnswer(request, () => ok<ToolPlanWriteValue>(request, { sessionId, plan: tools.applyToolPlan(agent, draft) }))
+        return Promise.resolve(response)
       },
     },
 

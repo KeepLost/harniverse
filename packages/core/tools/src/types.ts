@@ -8,6 +8,9 @@ import type { CallId } from '@deepseek-ai/dsh-llm/brand'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
 import type { ToolUsage } from '@deepseek-ai/dsh-session/types'
 import type { ToolPlanEventData } from './plan.ts'
+// The plan's wire shapes travel through this type-only entry: the API
+// contract the browser imports reads them without the host registry module.
+export type { ToolPlanDraft, ToolPlanMemberView, ToolPlanOverride, ToolPlanSelection, ToolPlanView } from './plan.ts'
 
 /** Payload recorded when one nested PTC Tool dispatch starts. */
 export interface CodeDispatchStartEventData {

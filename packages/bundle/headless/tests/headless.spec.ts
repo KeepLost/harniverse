@@ -11,8 +11,14 @@ import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import Approval from '@deepseek-ai/dsh-user-approval'
 import { CallId, createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
+import type { PtcRunRequest, PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import { PLAN_TEMPLATES } from '@deepseek-ai/dsh-agent-tool-presentation/plans'
+import ToolRuntime from '@deepseek-ai/dsh-tools'
+import { createScope } from '@deepseek-ai/dsh-scope'
 import type { SessionTurnBoundary, UserMessage } from '@deepseek-ai/dsh-session'
-import { apply, Config, internals } from '../src/index.ts'
+import { apply, Config, inject, internals } from '../src/index.ts'
 import { reportEvent, shellExitCode } from '../src/output.ts'
 import type { Config as ModelPolicyConfig } from '@deepseek-ai/dsh-model-policy'
 
@@ -21,6 +27,8 @@ afterEach(() => { Object.assign(internals, originalInternals) })
 
 interface Script {
   before?(session: Session, agent: Agent): void
+  /** Give the agent's context a scope key, as the real factory does; the tool plan is declared per scope. */
+  scoped?: boolean
   afterPrompt(session: Session, message: UserMessage): Promise<void> | void
   /** Supplies the session the runner's Agent runs on, in place of a freshly created one. */
   resume?(ctx: Context, sessionId: SessionId): Session
@@ -103,7 +111,7 @@ async function bench(
       })
       let idle = Promise.resolve()
       const agent = {} as Agent
-      const agentCtx = ownerCtx.extend({ agent })
+      const agentCtx = (script.scoped === true ? createScope(ownerCtx, agent).ctx : ownerCtx).extend({ agent })
       Object.assign(agent, {
         id: session.id,
         options: options.agentOptions ?? {},
@@ -143,7 +151,10 @@ async function bench(
       const exited = new Promise<number>((resolve) => {
         ctx.provide('appExit', (code: number) => { order.push('exit'); resolve(code) })
       })
-      apply(ctx, new Config({ operation: 'run', task: 'do the thing', ...options }))
+      // The product runner runs under a fiber that declares its dependencies; an agent's
+      // context then inherits them, which is what lets the plan be declared in its scope.
+      const runner = script.scoped === true ? ctx.plugin({ name: 'bench-runner', inject, apply: () => {} }).ctx : ctx
+      apply(runner, new Config({ operation: 'run', task: 'do the thing', ...options }))
       return { code: await exited, out, err, order }
     },
   }
@@ -532,6 +543,103 @@ describe('headless runner', () => {
     expect(await exited).toBe(1)
     expect(err).toContain('a task is required')
     await ctx.fiber.dispose()
+  })
+})
+
+/** A runtime that never runs anything: these runs only record a plan. */
+class StubRuntime extends PtcRuntime {
+  override resolve(request: PtcRunRequest) {
+    return { ...request, cwd: '/fake', timeoutMs: null }
+  }
+  readonly language = 'typescript'
+  readonly isolation = 'stub'
+  override get supportsRestricted(): boolean { return true }
+  run(_request: PtcRunRequest): Promise<PtcRunResult> {
+    return Promise.resolve({ output: [] })
+  }
+}
+
+describe('headless tool plan', () => {
+  // The product composition's tools and runtime: a plan that enables tools needs the restricted unit.
+  const mountTools = async (ctx: Context): Promise<void> => {
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(StubRuntime)
+  }
+
+  it('--tool-plan copies a shipped template into the new session, records it, and reports the effective plan', async () => {
+    let planned: Agent | undefined
+    const test = await bench({
+      scoped: true,
+      before: (_session, agent) => { planned = agent },
+      afterPrompt(session, message) { appendTurn(session, 1, message, 'planned', true) },
+    }, { mount: mountTools })
+    const result = await test.run({ json: true, toolPlan: 'chat' })
+    expect(result.code, result.err).toBe(0)
+    const rows = result.out.trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
+    expect(rows[0]).toMatchObject({ type: 'session', resumed: false })
+    expect(rows[1]).toMatchObject({
+      type: 'toolPlan', sessionId: rows[0]?.['sessionId'], template: 'chat', revision: 1, members: [],
+    })
+    expect(planned?.session.events.some(event => event.type === 'tools/plan')).toBe(true)
+    expect(test.ctx.tools.selection(planned!)).toEqual({ revision: 1, template: 'chat', members: [] })
+    expect(test.ctx.tools.plans(planned)).toEqual(PLAN_TEMPLATES)
+    await test.ctx.fiber.dispose()
+  })
+
+  it('--tool-plan investigation reports the template members, each unavailable until the composition registers it', async () => {
+    const test = await bench({
+      scoped: true,
+      afterPrompt(session, message) { appendTurn(session, 1, message, 'planned', true) },
+    }, { mount: mountTools })
+    const result = await test.run({ json: true, progress: true, toolPlan: 'investigation' })
+    expect(result.code, result.err).toBe(0)
+    const row = result.out.trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)[1]
+    expect(row).toMatchObject({ type: 'toolPlan', template: 'investigation' })
+    const members = row?.['members'] as { id: string; mode: string; available: boolean }[]
+    expect(members.length).toBeGreaterThan(0)
+    expect(members.every(member => ! member.available)).toBe(true)
+    expect(result.err).toContain('plan investigation)')
+    expect(result.err).toContain(`of ${members.length} tools enabled`)
+    await test.ctx.fiber.dispose()
+  })
+
+  it('restores the recorded plan of a resumed session without a flag, and lists its members', async () => {
+    let resumed: Agent | undefined
+    const test = await bench({
+      scoped: true,
+      resume: (ctx, id) => {
+        const session = ctx.sessions.create(id, { meta: { cwd: process.cwd() } })
+        session.append('tools/plan', { revision: 4, template: 'chat', changeId: 'c', members: [] })
+        return session
+      },
+      before: (_session, agent) => { resumed = agent },
+      afterPrompt(session, message) { appendTurn(session, 5, message, 'resumed', true) },
+    }, { mount: mountTools })
+    const result = await test.run({ sessionId: 'session-known', json: true })
+    expect(result.code, result.err).toBe(0)
+    expect(test.ctx.tools.plans(resumed)).toEqual(PLAN_TEMPLATES)
+    expect(result.out).toContain('"template":"chat","revision":4')
+    await test.ctx.fiber.dispose()
+  })
+
+  it('refuses --tool-plan on a resumed session before touching it', async () => {
+    const test = await bench({ afterPrompt: () => { throw new Error('unexpected prompt') } }, { mount: mountTools })
+    const result = await test.run({ sessionId: 'session-known', toolPlan: 'chat', json: true })
+    expect(result.code).toBe(1)
+    expect(JSON.parse(result.out)).toEqual({
+      type: 'error', code: 'INVALID_TOOL_PLAN', message: '--tool-plan starts a new session on a plan; a resumed session keeps the plan it records',
+    })
+    expect(result.err).toContain('--tool-plan starts a new session on a plan')
+    await test.ctx.fiber.dispose()
+  })
+
+  it('reports a composition that offers no tool registry instead of starting a planless run', async () => {
+    const test = await bench({ afterPrompt: () => { throw new Error('unexpected prompt') } })
+    const result = await test.run({ toolPlan: 'chat' })
+    expect(result.code).toBe(1)
+    expect(result.err).toContain('--tool-plan needs a composition that mounts the tool registry')
+    await test.ctx.fiber.dispose()
   })
 })
 

@@ -8,6 +8,7 @@ export function apply(ctx, config) {
   ctx.effect(() => ctx.tools.register({
     name: config.tool,
     description: `fixture tool ${config.tool}`,
+    sdk: { module: 'files' },
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
     execute: () => Promise.resolve(config.tool),

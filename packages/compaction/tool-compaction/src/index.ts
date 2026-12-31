@@ -253,6 +253,7 @@ async function compact(ctx: Context, agent: Agent, args: CompactionRequest, sign
 export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'context_compact',
+    sdk: { module: 'compaction' },
     description: 'Compact older conversation history while retaining recent context, replacing the compacted messages with a summary. Use after detailed prior context is no longer needed. Without from and to, policy keeps a recent tail and compacts everything before it; pass outline: true first to choose a span yourself. From inside a program the request is accepted now and runs before the next model request; its report arrives then.',
     parameters: PARAMETERS,
     output: TEXT_OUTPUT,

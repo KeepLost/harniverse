@@ -317,6 +317,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'hook_add',
+    sdk: { module: 'hooks' },
     description: 'Install a hook: a shell command that runs automatically at a lifecycle point and can gate, enrich, or '
       + 'observe the agent — for example, ask the user before every bash call, or log each web fetch. Scope selects where '
       + 'it lives: session (this conversation, inherited by subagents), workspace (every session in this repository), or '
@@ -380,6 +381,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'hook_remove',
+    sdk: { module: 'hooks' },
     description: 'Remove one hook by the name hook_list shows, within one scope (default session). Takes effect from the '
       + 'next matching event; an already-running invocation is unaffected. Hooks can be removed only while the session is '
       + 'supervised.',
@@ -412,6 +414,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'hook_list',
+    sdk: { module: 'hooks' },
     description: "List every hook by scope — session (this conversation; 'changeable' reports whether the session is "
       + "supervised), workspace, and global. Names shaped like 'pre_tool#1' are hand-written file entries the tools did "
       + "not install. A workspace scope whose 'approved' is false does not run until the user approves it with /hooks approve.",

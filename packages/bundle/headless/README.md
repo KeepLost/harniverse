@@ -25,10 +25,13 @@ The shipped task interface exposes a subset of Operator operations: submit one t
 | `--model <id>` | Answer with `provider/model`, or a model id under the default selection's provider |
 | `--permission <mode>` | Cap file effects at `read-only`, `workspace-write` or `danger-full-access` for this run |
 | `--timeout <duration>` | Cancel the run after a positive whole count of `ms`, `s`, `m` or `h`; a bare count is seconds |
+| `--tool-plan <plan>` | Start the new session on a shipped tool plan: `development`, `investigation`, `cordis`, `native` or `chat` |
 | `--json` / `--progress` | Newline-delimited events on stdout, or phase labels on stderr |
 | `sessions` / `models` | List what this home can resume or select, as one JSON document |
 
 `--model` passes the session's Model Profile gate; a model the profile does not admit fails before the task is submitted, and neither the default selection nor the session's recorded model is rewritten. `--permission` only narrows: the runner compares it with the session's effective mode, which is the capped deployment default for a fresh session and the session's own mode for a resumed one. A wider value is a usage error (`INVALID_PERMISSION` under `--json`); a narrower one applies to every resolution of this process, children included. Approvals are always denied; there is no flag for it. `--timeout` starts when the task is submitted. On expiry the root agent is cancelled, an `error` row with code `RUN_TIMEOUT` precedes the `final` row, and the exit is 1. None of the three controls writes a session event, a setting or a saved selection.
+
+`--tool-plan` copies a shipped tool plan into the new session, as the `future` agent preset does on the Web surface: the session records a `tools/plan` event, the model reaches the plan's enabled tools through the `hv` SDK, and a tool the plan leaves out is refused before it runs. Under `--json` a `toolPlan` row follows the `session` row with the template, revision and member modes in effect. The flag is refused with `--session-id` (`INVALID_TOOL_PLAN`): a resumed session keeps the plan it records, whatever the flag says. Without the flag a fresh session runs planless, as before.
 
 A task whose first word is `sessions` or `models` is a list invocation; pipe such a task through stdin.
 

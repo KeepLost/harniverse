@@ -161,6 +161,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'terminal_open',
+    sdk: { module: 'shell' },
     description: 'Create a persistent, owner-isolated terminal session from a registered backend type. Use this for shell or REPL state that must survive across tool calls.',
     parameters: {
       type: { type: 'string', required: true, description: 'Registered terminal backend type, usually "shell".' },
@@ -295,6 +296,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'terminal_read',
+    sdk: { module: 'shell' },
     description: 'Read a bounded page of retained output from a persistent terminal without sending input.',
     parameters: {
       sessionId: { type: 'string', required: true, description: 'Terminal session id.' },
@@ -353,6 +355,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'terminal_close',
+    sdk: { module: 'shell' },
     description: 'Close one persistent terminal and wait until its captured owned process tree is gone.',
     parameters: {
       sessionId: { type: 'string', required: true, description: 'Terminal session id.' },
@@ -384,6 +387,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'terminal_list',
+    sdk: { module: 'shell' },
     description: 'List persistent terminal sessions owned by the current agent.',
     parameters: {},
     finalizeContent,

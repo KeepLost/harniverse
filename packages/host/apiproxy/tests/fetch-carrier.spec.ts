@@ -9,6 +9,11 @@ import { RpcId } from '../src/api/rpc.ts'
 import { toFetchHandler } from '../src/fetch/handler.ts'
 import { AbstractApiClient, InProcessApiClient } from '../src/fetch/client.ts'
 
+/** One committed plan the fixture answers an apply with; its content is not this carrier's concern. */
+const PLAN_STUB = {
+  revision: 1, catalog: '', template: 'chat', templates: ['chat'], members: [], bytes: 0, headerChanged: false, running: false,
+} as const
+
 /** Minimal in-memory ApiProxy: echoes rpcIds, scripts one frame per stream. */
 function fakeApi(overrides: Partial<{ muxFrames: MuxFrame[]; hostFrames: HostFrame[]; crashOn: string }> = {}): ApiProxy {
   const muxFrames = overrides.muxFrames ?? [{ type: 'session/subscribed', sessionId: 's1' as never, lastSeq: -1 }]
@@ -297,6 +302,16 @@ function fakeApi(overrides: Partial<{ muxFrames: MuxFrame[]; hostFrames: HostFra
         const value = { agentPreset: request.payload.agentPreset, trust: 'user' as const, choices: [] }
         return Promise.resolve({ rpcId: request.rpcId, result: { ok: true as const, value } })
       },
+    },
+    tools: {
+      plan: request => Promise.resolve({
+        rpcId: request.rpcId,
+        result: { ok: true as const, value: { sessionId: request.payload.sessionId, plan: null } },
+      }),
+      applyPlan: request => Promise.resolve({
+        rpcId: request.rpcId,
+        result: { ok: true as const, value: { sessionId: request.payload.sessionId, plan: PLAN_STUB } },
+      }),
     },
     skills: {
       async list(request) {

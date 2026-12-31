@@ -40,6 +40,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'cordis_inspect_list',
+    sdk: { module: 'cordis' },
     description:
       'List every Cordis Inspect Provider currently known to the Host, including local Host Providers and the latest '
       + 'manifests synchronized from the Client. Each entry includes its platform, purpose, read-only methods, and '
@@ -61,6 +62,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'cordis_inspect_query',
+    sdk: { module: 'cordis' },
     description:
       'Run a read-only query explicitly declared by an Inspect Provider. platform, provider, and method must come '
       + 'from cordis_inspect_list, and input must satisfy that method\'s schema. Use this Tool before cordis_define '
@@ -100,6 +102,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'cordis_inspect_self',
+    sdk: { module: 'cordis' },
     description:
       'Inspect dynamic Cordis objects owned by the current Session at increasing levels of detail. With no IDs, '
       + 'list only Plugin summaries. With pluginId alone, return version pointers, the state derived from the latest '
@@ -152,6 +155,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'cordis_define',
+    sdk: { module: 'cordis' },
     description:
       'Define an immutable Cordis Package. For a new Plugin, use kind:"new" and provide only a semantic prefix of '
       + '3–6 lowercase English letters; the Host returns the final pluginId and packageId. To modify an existing '
@@ -244,6 +248,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'cordis_run',
+    sdk: { module: 'cordis' },
     description:
       'Activate one exact Package of a dynamic Plugin. Use mode:"run" for the first activation or to restart '
       + 'currentPackageId. Any other Package while a current one exists, newer or earlier, takes mode:"update", '
@@ -334,6 +339,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'cordis_stop',
+    sdk: { module: 'cordis' },
     description:
       'Stop the current Run of a dynamic Plugin and cancel unfinished approval or activation requests. Retain the '
       + 'Plugin, every immutable Package, grants, currentPackageId, and nextPackageId so it can later run or update '
@@ -356,6 +362,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'cordis_undefine',
+    sdk: { module: 'cordis' },
     description:
       'Permanently remove a dynamic Plugin owned by the current Session. If it is running or awaiting approval, '
       + 'first stop it and cancel the request, then delete every Package, grant, and version pointer. After this '

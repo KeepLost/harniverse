@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/typert.md
-typert.md: cf4a302c9a9146daf040da322666967d3fc050e6
-typert.zh.md: 9f3f9158a2a6d92974f58ee59cec79a31254bb61
+typert.md: 01acea1040a61c27bc415fa90767fab30aac0d53
+typert.zh.md: 5765803b223ac0e8680aead07a753ff89cbb56c3

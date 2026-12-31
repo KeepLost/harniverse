@@ -23,6 +23,9 @@ export type AgentPresetSettingsKey =
   | 'toolPlanChoice' | 'toolPlanDevelopment' | 'toolPlanInvestigation' | 'toolPlanCordis' | 'toolPlanNative' | 'toolPlanChat'
   | 'toolPlanNeedsRuntime'
   | 'choiceTitlePrefix' | 'choiceBack' | 'choiceRecheck' | 'choiceUnavailablePrefix' | 'defaultNeedsChoice'
+  | 'planTitle' | 'planIntro' | 'planHeaderHint' | 'planRevision' | 'planRunning' | 'planChanges' | 'planHeaderChanges' | 'planHeaderSame'
+  | 'planRootModule' | 'planResetModule' | 'planExternal' | 'planMemberUnavailable' | 'planReach' | 'planReach_disabled' | 'planReach_demand'
+  | 'planReach_resident' | 'planReach_native' | 'planApply' | 'planApplying' | 'planConflict' | 'planNotAttached' | 'planNoPlan' | 'planUnavailable' | 'planLoadFailed'
 
 /** English copy. */
 export const en: Record<AgentPresetSettingsKey, string> = {
@@ -118,6 +121,48 @@ export const en: Record<AgentPresetSettingsKey, string> = {
   defaultNeedsChoice:
     'This mode asks one more question when a session starts, so it cannot be the default. '
     + 'Choose it on the new-session screen.',
+  planTitle: 'Tool plan',
+  planIntro: 'Which tools this session can reach, and how. Changes apply from the next request; a tool still running finishes first.',
+  planHeaderHint: 'The tool plan this session runs; open to adjust it',
+  planRevision: 'Revision {revision}',
+  planRunning: 'tools running',
+  planChanges: '{enabled} enabled, {disabled} disabled, {unavailable} unavailable.',
+  planHeaderChanges: 'The model sees a different tool header (+{kb} KB).',
+  planHeaderSame: 'The model sees the same tool header.',
+  planRootModule: 'Other tools',
+  planResetModule: 'Reset module',
+  planExternal: 'MCP',
+  planMemberUnavailable: 'Not installed',
+  planReach: 'how the session reaches this tool',
+  planReach_disabled: 'Off',
+  planReach_demand: 'On demand',
+  planReach_resident: 'Always listed',
+  planReach_native: 'Always listed, direct call',
+  planApply: 'Apply',
+  planApplying: 'Applying…',
+  planConflict: 'The plan changed since this draft was previewed. The committed plan is untouched.',
+  planNotAttached: 'This session is not active yet. Send a message to attach it; its plan can be adjusted from then on.',
+  planNoPlan: 'This session runs without a tool plan.',
+  planUnavailable: 'This host composes no tool registry, so no session has a tool plan.',
+  planLoadFailed: 'Could not read the tool plan.',
+}
+
+/** The display name of a template id: the shipped ones are localized, any other is its id. */
+/**
+ * Resolve the display name of a template id.
+ * @param id - the template id as the host records it.
+ * @param t - the translate function of this namespace.
+ * @returns the localized name of a shipped template, or the id of any other.
+ */
+export function toolPlanLabel(id: string, t: (key: AgentPresetSettingsKey) => string): string {
+  switch (id) {
+    case 'development': return t('toolPlanDevelopment')
+    case 'investigation': return t('toolPlanInvestigation')
+    case 'cordis': return t('toolPlanCordis')
+    case 'native': return t('toolPlanNative')
+    case 'chat': return t('toolPlanChat')
+    default: return id
+  }
 }
 
 /** Simplified Chinese copy. */
@@ -198,6 +243,30 @@ export const zh: Record<AgentPresetSettingsKey, string> = {
   choiceRecheck: '重新检测',
   choiceUnavailablePrefix: '不可用：',
   defaultNeedsChoice: '该模式在新建会话时还需要你再做选择，不能设为默认。请在新会话界面选择它。',
+  planTitle: '工具方案',
+  planIntro: '本会话可以使用哪些工具、以何种方式使用。更改从下一次请求起生效；仍在运行的工具先执行完。',
+  planHeaderHint: '本会话运行的工具方案，点击调整',
+  planRevision: '修订 {revision}',
+  planRunning: '有工具在运行',
+  planChanges: '启用 {enabled} 个，停用 {disabled} 个，不可用 {unavailable} 个。',
+  planHeaderChanges: '模型看到的工具声明头会变化（+{kb} KB）。',
+  planHeaderSame: '模型看到的工具声明头不变。',
+  planRootModule: '其他工具',
+  planResetModule: '重置本模块',
+  planExternal: 'MCP',
+  planMemberUnavailable: '未安装',
+  planReach: '本会话使用此工具的方式',
+  planReach_disabled: '关闭',
+  planReach_demand: '按需',
+  planReach_resident: '始终列出',
+  planReach_native: '始终列出，可直调',
+  planApply: '应用',
+  planApplying: '正在应用…',
+  planConflict: '方案在本次草稿预览之后发生了变化，已提交的方案未被改动。',
+  planNotAttached: '本会话尚未激活。发送一条消息后即可调整其工具方案。',
+  planNoPlan: '本会话没有工具方案。',
+  planUnavailable: '本主机没有组装工具注册表，没有会话带工具方案。',
+  planLoadFailed: '无法读取工具方案。',
 }
 
 /** Preset roster fields needed to resolve Web display copy. */

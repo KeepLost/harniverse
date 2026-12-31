@@ -29,6 +29,7 @@ function scriptedApi(overrides: {
   host?: Partial<ApiProxy['host']>
   skills?: Partial<ApiProxy['skills']>
   agentPresets?: Partial<ApiProxy['agentPresets']>
+  tools?: Partial<ApiProxy['tools']>
   events?: Partial<ApiProxy['events']>
   goals?: Partial<ApiProxy['goals']>
   settings?: Partial<ApiProxy['settings']>
@@ -166,6 +167,11 @@ function scriptedApi(overrides: {
       choices: r => ok(r, { agentPreset: r.payload.agentPreset, trust: 'user' as const, choices: [] }),
       ...overrides.agentPresets,
     },
+    tools: {
+      plan: r => ok(r, { sessionId: r.payload.sessionId, plan: null }),
+      applyPlan: r => ok(r, { sessionId: r.payload.sessionId, plan: PLAN_STUB }),
+      ...overrides.tools,
+    },
     goals: {
       create: err,
       edit: err,
@@ -249,6 +255,10 @@ function recorderInto(seen: { method: string; payload: unknown }[]) {
     }
 }
 
+/** One committed plan the fixture answers an apply with; its content is not this carrier's concern. */
+const PLAN_STUB = {
+  revision: 1, catalog: '', template: 'chat', templates: ['chat'], members: [], bytes: 0, headerChanged: false, running: false,
+} as const
 describe('unary round trip', () => {
   it('carries payload out and value back through the full wire form', async () => {
     let seen: RpcRequest<{ cursor?: string }> | undefined

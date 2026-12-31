@@ -197,6 +197,7 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.tools.register(defineTool({
     name: toolName,
+    sdk: { module: 'network' },
     description: DESCRIPTION,
     parameters: {
       target: {

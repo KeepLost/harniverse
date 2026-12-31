@@ -582,6 +582,7 @@ export function apply(ctx: Context, config: Config): void {
     const wording = providerWording(provider.inheritsParentContext)
     disposeTool = ctx.tools.register(defineTool({
       name: toolName,
+      sdk: { module: 'subagents' },
       description: wording.description + (backgroundEnabled
         ? ' This tool starts a durable continuable child Session asynchronously by default. This subagent lifecycle is not a generic background job: never pass its Session id to `job_output`, `job_list`, or `job_kill`. When the initial turn settles, the runtime sends the parent a notice containing its outcome and any final assistant message. Use `subagent_message` with that Session id to message the child and `subagent_interrupt` to stop its current turn; read its state or transcript with `session_inspect`. Set `mode: sync` only when your next action depends on receiving the initial result.'
         : ' This tool starts a durable continuable child Session and waits for its initial result. This subagent lifecycle is not a generic background job: never pass its Session id to `job_output`, `job_list`, or `job_kill`. Use `subagent_message` and `subagent_interrupt` with that Session id, and `session_inspect` to read it.'),
@@ -762,6 +763,7 @@ export function apply(ctx: Context, config: Config): void {
   if (config.enableChildProfileDefine === true) {
     profileToolDisposers.push(ctx.tools.register(defineTool({
       name: 'subagent_profile_define',
+      sdk: { module: 'subagents' },
       description: 'Define or replace one complete subagent profile in the current parent Agent\'s private in-memory namespace. Omitted capability arrays inherit the full grant shown by subagent_profile_list; [] grants none. The host rejects capabilities outside that grant. Pass the returned profileId to subagent.subagent_profile_id.',
       parameters: profileParameters(),
       output: {
@@ -781,6 +783,7 @@ export function apply(ctx: Context, config: Config): void {
   if (config.enableChildProfileList === true) {
     profileToolDisposers.push(ctx.tools.register(defineTool({
       name: 'subagent_profile_list',
+      sdk: { module: 'subagents' },
       description: 'Show the current parent Agent\'s available subagent profile grant and defined profile revisions. Profile definitions last for this live parent Agent; each started child durably retains its resolved immutable snapshot.',
       parameters: {},
       output: {

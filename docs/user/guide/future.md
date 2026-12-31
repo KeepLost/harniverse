@@ -35,6 +35,21 @@ Future mode needs the PTC runtime with its restricted evaluation unit (`@deepsee
 - **Compaction from a program is queued.** `context_compact` called inside a program is accepted and runs before the next model request; its report arrives with that request.
 - **Subagents get their own copy.** A child that inherits the parent's composition starts on the parent's plan; a child on a named preset starts on that preset's default plan.
 
+## Changing the plan of a running session
+
+Once a session has sent its first message, its header shows the plan's name beside the preset. Click it to open the tool plan editor:
+
+- **Template** re-imports a shipped plan and drops your member changes; picking the current template means no change.
+- Each member sits under its SDK module with a reach: **Off**, **On demand**, **Always listed**, or **Always listed, direct call**. A tool the plan never named is listed as Off and can be enabled here; a tool that is not installed on this host is marked and stays off.
+- **Reset module** drops the changes made to one module's members.
+- The summary line says what the draft does — how many members it enables, disables, or can no longer find, and whether the model's tool header changes — and the host previews every change before **Apply** enables.
+
+A change applies from the next request; a tool still running finishes first. If the plan moved while you were drafting — another window changed it — the editor keeps the committed plan and offers a re-read. A session that is open but has not sent a message yet cannot change its plan: the editor says so until the first message attaches it.
+
+## From the command line
+
+`dsh --profile headless --tool-plan <plan> "task"` starts the one-shot session on a shipped plan (`development`, `investigation`, `cordis`, `native`, or `chat`). Under `--json` a `toolPlan` row follows the `session` row with the template, revision, and member states in effect. The flag is refused together with `--session-id`: a resumed session keeps the plan it records.
+
 ## What is not here yet
 
-Changing a plan inside a running session has no editor in the Web UI, Headless cannot select a plan, and Future mode is not the default for new sessions. Until those land, start a new session to change plan.
+Future mode is not the default for new sessions, and the plan cannot be changed before a session's first message. The old Standard, PTC, and Creator modes stay available until a later breaking change removes them.

@@ -381,6 +381,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'bash',
+    sdk: { module: 'shell' },
     description: bashDescription(backgroundEnabled, escalationModes, timeoutLimits, promoteOnTimeout),
     parameters: {
       command: { type: 'string', required: true, description: 'The bash command to execute.' },
