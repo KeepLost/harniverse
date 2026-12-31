@@ -259,6 +259,8 @@ function recorderInto(seen: { method: string; payload: unknown }[]) {
 const PLAN_STUB = {
   revision: 1, catalog: '', template: 'chat', templates: ['chat'], members: [], bytes: 0, headerChanged: false, running: false,
 } as const
+/** A draft the editor sends: the committed revision, the catalog it saw, and one member override. */
+const DRAFT = { template: 'chat', revision: 1, catalog: '', changeId: 'c1', overrides: [{ id: 'bash', mode: 'resident', native: false }] } as const
 describe('unary round trip', () => {
   it('carries payload out and value back through the full wire form', async () => {
     let seen: RpcRequest<{ cursor?: string }> | undefined
@@ -410,6 +412,15 @@ describe('unary round trip', () => {
 
     // The switch carries the session it is about: the host refuses one whose
     // conversation has started, and it can only know which by id.
+  })
+
+  it('routes a tool plan read and change through the wire', async () => {
+    const c = client(scriptedApi())
+    // A read without a draft returns the committed state; the same route with
+    // a draft previews, and the change route commits it under the same id.
+    expect((await c.tools.plan({ sessionId: sid('s1') })).result).toEqual({ ok: true, value: { sessionId: 's1', plan: null } })
+    expect((await c.tools.applyPlan({ sessionId: sid('s1'), draft: DRAFT })).result)
+      .toEqual({ ok: true, value: { sessionId: 's1', plan: PLAN_STUB } })
   })
 
   it('reports every optional Host face as unavailable rather than crashing', async () => {
