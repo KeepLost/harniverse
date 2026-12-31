@@ -85,4 +85,71 @@ describe('restricted programs', () => {
     expect((await Promise.all(workers)).map(result => result.error?.kind)).toEqual(['abort', 'abort'])
     expect(waits.every(signal => signal.aborted)).toBe(true)
   })
+
+  it('refuses inputs a restricted run cannot take, at resolve and at run', async () => {
+    const { run, runtime } = await setup()
+    const base = { program: 'return 1', bindings: [], restricted: {} }
+    expect(() => runtime.resolve({ ...base, cwd: '/tmp' })).toThrow(/takes no cwd or sandboxPolicy/)
+    expect(() => runtime.resolve({ ...base, sandboxPolicy: {} } as never)).toThrow(/takes no cwd or sandboxPolicy/)
+    expect(() => runtime.resolve({ ...base, timeoutMs: null })).toThrow(/requires a numeric timeoutMs/)
+    expect(() => runtime.resolve({ ...base, bindings: [{ global: 'tools', functions: { 'a\u0001b': async () => null } }] })).toThrow(/U\+0001/)
+    expect(runtime.resolve({ ...base, timeoutMs: 999_999 }).timeoutMs).toBe(runtime.timeout?.maxMs)
+    expect(runtime.resolve(base).timeoutMs).toBe(runtime.timeout?.defaultMs)
+    expect((await run('return 1')).value).toBe(1)
+  })
+
+  it('validates the guest limits and fails fast once disposed', async () => {
+    await expect(mountRuntime(new Context(), { restrictedMemoryBytes: 1024 })).rejects.toThrow(/restrictedMemoryBytes/)
+    await expect(mountRuntime(new Context(), { restrictedStackBytes: 10 })).rejects.toThrow(/restrictedStackBytes/)
+    const { runtime, fiber } = await setup()
+    const resolved = runtime.resolve({ program: 'return 1', bindings: [], restricted: {}, timeoutMs: 5_000 })
+    await fiber.dispose()
+    await expect(runtime.run(resolved)).rejects.toThrow(/after disposal/)
+  })
+
+  it('maps guest-side failures to structured outcomes', async () => {
+    const { run } = await setup({ maxOutputBytes: 8 })
+    const outcome = async (program: string, functions: Record<string, PtcBindingFunction> = {}, options: Partial<PtcRunRequest> = {}) => {
+      const result = await run(program, functions, { timeoutMs: 3_000, ...options })
+      return [result.error?.kind, result.error?.message, result.output, result.value] as const
+    }
+    expect(await outcome('enum Kind { A }')).toEqual(['exception', expect.stringMatching(/not erasable TypeScript/), [], undefined])
+    expect(await outcome('inspect("0123456789")')).toEqual(['output-limit', expect.stringMatching(/exceeded 8 bytes/), [], undefined])
+    expect(await outcome('try { await tools.boom() } catch (error) { return error.message }', { boom: async () => { throw new Error('denied by policy') } }))
+      .toEqual([undefined, undefined, [], 'denied by policy'])
+    expect(await outcome('await __call("tools", "missing", {})', {})).toEqual(['exception', expect.stringMatching(/no binding tools.missing/), [], undefined])
+    expect(await outcome('tools.late()', { late: () => new Promise<never>(() => {}) }, { signal: AbortSignal.abort(new Error('stop')) }))
+      .toEqual(['abort', expect.stringMatching(/aborted/), [], undefined])
+    expect(await run('inspect(1)', {}, { timeoutMs: 3_000 })).toEqual({ output: [{ type: 'text', text: '1\n' }] })
+    expect(await run('return undefined', {}, { timeoutMs: 3_000 })).toEqual({ output: [] })
+    expect(await run('return typeof (await tools.nothing())', { nothing: (async () => undefined) as unknown as PtcBindingFunction }, { timeoutMs: 3_000 })).toEqual({ output: [], value: 'undefined' })
+    // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- a non-Error failure is the subject
+    expect(await outcome('try { await tools.text() } catch (error) { return error.message }', { text: () => Promise.reject('plain text') }))
+      .toEqual([undefined, undefined, [], 'plain text'])
+    expect(await outcome('try { await tools.boom() } catch (error) { return [error.name, error.toolName].join(":") }', {}, {
+      bindings: [{
+        global: 'tools',
+        functions: { boom: async () => { throw new Error('denied by policy') } },
+        errorClass: { name: 'ToolCallError', memberNameProperty: 'toolName' },
+      }],
+    })).toEqual([undefined, undefined, [], 'ToolCallError:boom'])
+  })
+
+  it('ignores a binding reply that lands after the run was stopped', async () => {
+    const { run } = await setup()
+    const reply = Promise.withResolvers<number>()
+    const controller = new AbortController()
+    const stopped = Promise.withResolvers<undefined>()
+    await run('return await tools.late()', {
+      late: (_: unknown, signal?: AbortSignal) => {
+        signal?.addEventListener('abort', () => { stopped.resolve(undefined) })
+        controller.abort()
+        return reply.promise
+      },
+    }, { signal: controller.signal, timeoutMs: 3_000 })
+    await stopped.promise
+    reply.resolve(1)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(await run('return 42', {}, { timeoutMs: 3_000 })).toEqual({ output: [], value: 42 })
+  })
 })

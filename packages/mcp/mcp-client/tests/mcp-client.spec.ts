@@ -288,9 +288,13 @@ describe('syncTools', () => {
     const firstDisposers = await syncTools(client as never, ctx, defaultOpts, new Map())
     expect(ctx.tools.get('mcp__srv__old_tool')).toBeDefined()
 
+    const stale = ctx.tools.get('mcp__srv__old_tool')!
     client.listTools.mockResolvedValue({ tools: [{ name: 'new_tool', inputSchema: { type: 'object' } }], nextCursor: undefined })
     const secondDisposers = await syncTools(client as never, ctx, defaultOpts, firstDisposers)
 
+    // A definition outlives its registration only in a caller's hands: it fails before the transport.
+    await expect(stale.execute({}, { signal: testToolSignal } as never)).rejects.toThrow('stale')
+    expect(client.callTool).not.toHaveBeenCalled()
     expect(ctx.tools.get('mcp__srv__old_tool')).toBeUndefined()
     expect(ctx.tools.get('mcp__srv__new_tool')).toBeDefined()
     expect(secondDisposers.size).toBe(1)

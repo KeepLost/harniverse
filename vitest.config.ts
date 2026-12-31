@@ -319,6 +319,9 @@ export default defineConfig({
         // bootstrap through fd 7; they execute exclusively as spawned
         // children, which v8 coverage never measures.
         'packages/ptc-runtime/ptc-runtime-node/src/process-entry.ts',
+        // The restricted guest executes exclusively inside a worker thread;
+        // tests/restricted.spec.ts drives it end to end through the engine.
+        'packages/ptc-runtime/ptc-runtime-node/src/restricted-worker.ts',
         'packages/ptc-runtime/ptc-runtime-node/src/persistent-process-entry.ts',
         // The packaged executable's process entry executes exclusively inside
         // the yao-pkg binary (the python smoke and release-shaped lane cover

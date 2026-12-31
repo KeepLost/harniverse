@@ -274,7 +274,7 @@ export function apply(ctx: Context): void {
       if (ctx.tools.selection(exec.agent) === undefined) throw new Error('context_compact cannot run inside another tool')
       const requests = queued.get(exec.agent) ?? []
       requests.push({
-        ...args.reason === undefined ? {} : { reason: args.reason },
+        reason: args.reason as string,
         ...args.from === undefined ? {} : { from: args.from },
         ...args.to === undefined ? {} : { to: args.to },
       })

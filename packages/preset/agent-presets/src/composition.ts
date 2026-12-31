@@ -174,7 +174,7 @@ export async function compositionSource(preset: AgentPreset, roster: readonly Ag
       patches.push({ insert: [row] })
     }
   }
-  return { files, path: files[0] ?? preset.path, patches }
+  return { files, path: files[0] as string, patches }
 }
 
 function kindOf(row: EntryOptions): CapabilityKind {

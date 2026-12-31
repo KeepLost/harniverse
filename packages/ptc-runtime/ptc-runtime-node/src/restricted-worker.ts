@@ -65,8 +65,11 @@ export type RestrictedWorkerMessage = RestrictedCallMessage | RestrictedInspectM
 
 type SettleMessage = Extract<RestrictedHostMessage, { type: 'settle' }>
 
-/** The completion marker for a program that returned `undefined`. */
-export const UNDEFINED_COMPLETION = '\u0000'
+/**
+ * The text that carries `undefined` across the thread boundary in both
+ * directions: a JSON text can never equal it. Not NUL, which ends a C string.
+ */
+export const UNDEFINED_COMPLETION = '\u0001'
 
 /** The guest prelude: the call ledger, the settle hook, the completion hooks, and `inspect`. */
 const PRELUDE = `(() => {
@@ -163,7 +166,10 @@ export async function run(message: RestrictedRunMessage, QuickJS: QuickJSWASMMod
   })
   define('__report', (ok, payload, kind) => {
     if (isDone()) return undefined
-    if (vm.getNumber(ok) === 1) finish({ type: 'done', ok: true, value: vm.getString(payload) })
+    if (vm.getNumber(ok) === 1) {
+      const value = vm.getString(payload)
+      finish({ type: 'done', ok: true, ...value === UNDEFINED_COMPLETION ? {} : { value } })
+    }
     else {
       const name = vm.getString(kind)
       finish({ type: 'done', ok: false, error: { message: vm.getString(payload), ...(name.length > 0 ? { name } : {}) } })
@@ -186,7 +192,7 @@ export async function run(message: RestrictedRunMessage, QuickJS: QuickJSWASMMod
     const args = [
       vm.newNumber(incoming.id),
       incoming.ok ? vm.true : vm.false,
-      vm.newString(incoming.ok ? JSON.stringify(incoming.value === undefined ? UNDEFINED_COMPLETION : incoming.value) : ''),
+      vm.newString(incoming.ok ? incoming.value === undefined ? UNDEFINED_COMPLETION : JSON.stringify(incoming.value) : ''),
       vm.newString(incoming.error?.message ?? ''),
       vm.newString(incoming.error === undefined ? '' : members.get(incoming.id) ?? ''),
     ]

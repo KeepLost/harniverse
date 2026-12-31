@@ -64,14 +64,12 @@ interface CatalogModule {
 
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 
-/** Render one path segment: bare when it is a valid identifier, quoted otherwise. */
-function segment(name: string): string {
-  return IDENTIFIER.test(name) ? name : JSON.stringify(name)
-}
-
 /** The `hv.…` access path of a module or member. */
 function accessPath(module: string, name = ''): string {
-  return `hv.${[...module.split('.').filter(Boolean), ...name.length > 0 ? [name] : []].map(segment).join('.')}`
+  return ['hv', ...module.split('.').filter(Boolean), ...name.length > 0 ? [name] : []]
+    .map((part, index) => index === 0 || IDENTIFIER.test(part) ? `.${part}` : `[${JSON.stringify(part)}]`)
+    .join('')
+    .slice(1)
 }
 
 /** Collapse prose to one line; descriptions never break the line that carries them. */
@@ -93,6 +91,8 @@ function signature(path: string, definition: ToolDefinition): string {
 function catalog(entries: readonly NavigationEntry[]): CatalogModule[] {
   const paths = new Map(entries.map(entry => [entry.definition.name, accessPath(entry.module, entry.definition.name)]))
   const reachable = new Set(paths.values())
+  // A relation names its target by tool name or by `module.member` access path.
+  const byPath = new Map([...paths.values()].map(path => [path.replace(/^hv\./, ''), path] as const))
   const modules = new Map<string, { overviews: string[]; origin: string; external: boolean; members: CatalogMember[] }>()
   const sorted = [...entries].sort((a, b) => a.module.localeCompare(b.module) || a.definition.name.localeCompare(b.definition.name))
   for (const { definition, module } of sorted) {
@@ -103,7 +103,7 @@ function catalog(entries: readonly NavigationEntry[]): CatalogModule[] {
       modules.set(module, group)
     }
     group.overviews.push(line(definition.sdk?.overview))
-    const path = paths.get(definition.name) ?? accessPath(module, definition.name)
+    const path = paths.get(definition.name) as string
     group.members.push({
       name: definition.name,
       path,
@@ -112,7 +112,7 @@ function catalog(entries: readonly NavigationEntry[]): CatalogModule[] {
       // A relation the session cannot reach — unregistered, disabled, or
       // misspelled — is dropped; the member stays usable on its own.
       relations: (definition.sdk?.relations ?? [])
-        .map(relation => ({ to: paths.get(relation.to) ?? relation.to, when: line(relation.when) }))
+        .map(relation => ({ to: paths.get(relation.to) ?? byPath.get(relation.to) ?? '', when: line(relation.when) }))
         .filter(relation => reachable.has(relation.to)),
     })
   }

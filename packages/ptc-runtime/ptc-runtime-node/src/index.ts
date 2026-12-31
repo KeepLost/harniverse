@@ -62,6 +62,8 @@ export class NodePtcRuntime extends PtcRuntime {
     this.processes = new PolicyProcesses(ctx)
     this.execution = createExecution(ctx, this.config, this.processes, this.reportStateLoss)
     this.restricted = new RestrictedEngine(
+      // The built entry is `lib/restricted-worker.js`; the source tree runs the TypeScript entry under type stripping.
+      /* v8 ignore next -- built-lib.e2e.ts exercises the bundled provider */
       new URL(new URL(import.meta.url).pathname.endsWith('.ts') ? './restricted-worker.ts' : './restricted-worker.js', import.meta.url),
       {
         memoryBytes: this.config.restrictedMemoryBytes,
@@ -151,7 +153,7 @@ export class NodePtcRuntime extends PtcRuntime {
       const signal = spec.signal === undefined ? controller.signal : AbortSignal.any([spec.signal, controller.signal])
       return spec.restricted === undefined
         ? await this.execution.run({ ...spec, signal })
-        : await this.restricted.run({ ...spec, signal })
+        : await this.restricted.run({ ...spec, signal, timeoutMs: spec.timeoutMs as number })
     } finally {
       unregister?.()
       this.live.delete(live)

@@ -19,6 +19,9 @@ export type AgentPresetSettingsKey =
   | 'deleteTitle' | 'deleteDescription' | 'deleteConfirm' | 'deleting'
   | 'presetAcpName' | 'presetAcpDescription'
   | 'acpAgentChoice' | 'acpAgentClaude' | 'acpAgentCodex' | 'acpAgentGemini' | 'acpAgentAntigravity'
+  | 'presetFutureName' | 'presetFutureDescription'
+  | 'toolPlanChoice' | 'toolPlanDevelopment' | 'toolPlanInvestigation' | 'toolPlanCordis' | 'toolPlanNative' | 'toolPlanChat'
+  | 'toolPlanNeedsRuntime'
   | 'choiceTitlePrefix' | 'choiceBack' | 'choiceRecheck' | 'choiceUnavailablePrefix' | 'defaultNeedsChoice'
 
 /** English copy. */
@@ -90,7 +93,18 @@ export const en: Record<AgentPresetSettingsKey, string> = {
   presetAcpDescription:
     'An external ACP agent takes every turn and Harniverse is only the frontend. '
     + 'A new session asks which agent to connect: Claude Code, Codex, Gemini CLI, or Antigravity.',
+  presetFutureName: 'Future mode',
+  presetFutureDescription:
+    'Standard mode with tools reached through a small SDK: the session starts on a tool plan (development, read-only '
+    + 'investigation, classic direct calls, or pure conversation) and every program runs in a restricted guest.',
   acpAgentChoice: 'External agent',
+  toolPlanChoice: 'Tool plan',
+  toolPlanDevelopment: 'Development',
+  toolPlanInvestigation: 'Read-only investigation',
+  toolPlanCordis: 'Development with Cordis',
+  toolPlanNative: 'Classic direct calls',
+  toolPlanChat: 'Pure conversation',
+  toolPlanNeedsRuntime: 'Needs a PTC runtime with a restricted evaluation unit; this host composes none.',
   acpAgentClaude:
     'Started through npx, which downloads the adapter at first start; signs in when the first prompt is refused, '
     + 'with a Claude subscription or an Anthropic API key.',
@@ -164,6 +178,16 @@ export const zh: Record<AgentPresetSettingsKey, string> = {
   deleting: '正在删除…',
   presetAcpName: 'ACP 模式',
   presetAcpDescription: '由外部 ACP agent 担任主 agent，Harniverse 只作为前端。新建会话时选择要连接的 agent：Claude Code、Codex、Gemini CLI 或 Antigravity。',
+  toolPlanChoice: '工具方案',
+  toolPlanDevelopment: '开发',
+  toolPlanInvestigation: '只读调查',
+  toolPlanCordis: '开发与 Cordis',
+  toolPlanNative: '经典直调',
+  toolPlanChat: '纯对话',
+  toolPlanNeedsRuntime: '需要带受限执行单元的 PTC 运行时；本机未组合。',
+  presetFutureName: '未来模式',
+  presetFutureDescription:
+    '标准模式的 agent，工具通过一个小型 SDK 到达：会话启动时选择工具方案（开发、只读调查、经典直调或纯对话），每个程序都在受限客户中运行。',
   acpAgentChoice: '外部 Agent',
   acpAgentClaude: '通过 npx 启动，首次启动时下载适配器；首个请求被拒绝时按提示登录，可用 Claude 订阅或 Anthropic API key。',
   acpAgentCodex: '通过 npx 启动，首次启动时下载适配器；用 ChatGPT 账号或 OpenAI API key 登录。',
@@ -207,6 +231,7 @@ const BUILT_IN_PRESET_KEYS: Readonly<Partial<Record<string, PresetLocaleKeys>>> 
   minimal: { name: 'presetMinimalName', description: 'presetMinimalDescription' },
   cordis: { name: 'presetCordisName', description: 'presetCordisDescription' },
   acp: { name: 'presetAcpName', description: 'presetAcpDescription' },
+  future: { name: 'presetFutureName', description: 'presetFutureDescription' },
 }
 
 /** A shipped preset's creation choice, with the copy of each value it ships. */
@@ -215,6 +240,10 @@ interface ChoiceLocale {
   readonly title: AgentPresetSettingsKey
   /** How one shipped value is made usable, by value id. */
   readonly values: Readonly<Record<string, AgentPresetSettingsKey>>
+  /** The name of one shipped value, by value id; the preset's own words when absent. */
+  readonly labels?: Readonly<Record<string, AgentPresetSettingsKey>>
+  /** Why a shipped value is unavailable on this host, replacing the preset's words. */
+  readonly unavailable?: AgentPresetSettingsKey
 }
 
 const BUILT_IN_CHOICES: Readonly<Record<string, ChoiceLocale>> = {
@@ -226,6 +255,18 @@ const BUILT_IN_CHOICES: Readonly<Record<string, ChoiceLocale>> = {
       gemini: 'acpAgentGemini',
       antigravity: 'acpAgentAntigravity',
     },
+  },
+  'future/toolPlan': {
+    title: 'toolPlanChoice',
+    labels: {
+      development: 'toolPlanDevelopment',
+      investigation: 'toolPlanInvestigation',
+      cordis: 'toolPlanCordis',
+      native: 'toolPlanNative',
+      chat: 'toolPlanChat',
+    },
+    values: {},
+    unavailable: 'toolPlanNeedsRuntime',
   },
 }
 
@@ -259,14 +300,30 @@ export interface ChoiceDisplaySource {
 export interface ChoiceValueDisplaySource {
   /** The value's id, which picks its shipped copy. */
   readonly id: string
+  /** The value's name, as the preset words it. */
+  readonly label: string
   /** How the value is made usable, as the preset words it. */
   readonly hint?: string
+  /** Why the value cannot start a session, as the host words it. */
+  readonly unavailableReason?: string
 }
 
 /** Display copy resolved for a creation choice. */
 export interface ChoiceDisplayText {
   /** Localized title of a shipped choice, else the preset's own words. */
   readonly title: string
+  /**
+   * The name of one value: localized for a shipped value, else the preset's own words.
+   * @param value - one value the choice offers.
+   * @returns the name.
+   */
+  labelOf: (value: ChoiceValueDisplaySource) => string
+  /**
+   * Why one value cannot start a session here: localized for a shipped choice, else the host's own reason.
+   * @param value - one unavailable value the choice offers.
+   * @returns the reason.
+   */
+  refusalOf: (value: ChoiceValueDisplaySource) => string
   /**
    * How one value is made usable: localized for a shipped value, else the
    * preset's own sentence.
@@ -293,6 +350,10 @@ export function choiceDisplayText(
   const locale = preset.trust === 'system' ? BUILT_IN_CHOICES[`${preset.id}/${choice.id}`] : undefined
   return {
     title: locale === undefined ? choice.label : t(locale.title),
+    labelOf: value => locale?.labels?.[value.id] === undefined ? value.label : t(locale.labels[value.id] as AgentPresetSettingsKey),
+    refusalOf: value => locale?.unavailable === undefined
+      ? `${t('choiceUnavailablePrefix')}${value.unavailableReason ?? ''}`
+      : t(locale.unavailable),
     hintOf: (value) => {
       const key = locale?.values[value.id]
       return key === undefined ? value.hint : t(key)

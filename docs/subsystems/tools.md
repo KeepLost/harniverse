@@ -773,10 +773,14 @@ selection(agent: Agent): ToolPlanSelection | undefined
  * restored selection is never re-appended and creation arguments never
  * override it.
  * @param agent - the agent being set up, composed under a scope that declares templates.
- * @param template - the template a fresh session copies; omitted takes the declared default. `{ copyFrom }` copies another agent's committed selection instead, so a child that inherits its parent's composition starts on the parent's tools.
- * @throws when the scope declares no templates, when a fresh session names no offered template, when the template needs a restricted runtime the deployment lacks, when the agent to copy from runs without a plan, or when the recorded event is unreadable.
+ * @param template - the template a fresh session copies; omitted takes the declared default. `{ copyFrom }` copies
+ *   another agent's committed selection instead, so a child that inherits its parent's composition starts on the parent's tools.
+ * @throws when the scope declares no templates, when a fresh session names no offered template,
+ *   when the template needs a restricted runtime the deployment lacks, when the agent to copy from runs without a plan,
+ *   or when the recorded event is unreadable.
+ * @returns Nothing; the selection is recorded in the session log and enforced from here on.
  */
-initializeToolPlan(agent: Agent, template?: string | { readonly copyFrom: Agent }): void
+initializeToolPlan( agent: Agent, template?: string | { readonly copyFrom: Agent }, ): void
 
 /**
  * Preview a session's tool plan: the committed state, or what a draft would
@@ -796,9 +800,11 @@ toolPlan(agent: Agent, draft?: ToolPlanDraft): ToolPlanView | undefined
  * @param agent - the agent whose selection changes.
  * @param draft - the previewed change.
  * @returns the committed state.
- * @throws a conflict when the revision or the registered catalog moved, the change id was committed with other content, or the template is unknown.
+ * @throws a conflict when the revision or the registered catalog moved, the change id was committed with other content,
+ *   or the template is unknown.
+ * @returns The committed state.
  */
-async applyToolPlan(agent: Agent, draft: ToolPlanDraft): Promise<ToolPlanView>
+applyToolPlan(agent: Agent, draft: ToolPlanDraft): ToolPlanView
 
 /**
  * Present the tool calls no registered tool made under the calling scope

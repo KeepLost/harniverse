@@ -40,14 +40,22 @@ const CORDIS = [
 /** The creation choice id a `toolPlan` pick travels under. */
 export const TOOL_PLAN_CHOICE = 'toolPlan'
 
+/** The template a session starts on when its creation request names none. */
+export const DEFAULT_TOOL_PLAN = 'development'
+
+/** A shipped template: every one carries the name the picker shows. */
+export interface ShippedToolPlanTemplate extends ToolPlanTemplate {
+  readonly label: string
+}
+
 /** The templates, in the order a picker offers them; `development` is the default. */
-export const PLAN_TEMPLATES: readonly ToolPlanTemplate[] = Object.freeze([
-  Object.freeze({ id: 'development', label: '开发', default: true, resident: DEVELOPMENT_RESIDENT, demand: DEVELOPMENT_DEMAND }),
-  Object.freeze({ id: 'investigation', label: '只读调查', resident: ['read', 'glob', 'grep', 'context_compact'] as const, demand: [
+export const PLAN_TEMPLATES: readonly ShippedToolPlanTemplate[] = Object.freeze([
+  Object.freeze({ id: DEFAULT_TOOL_PLAN, label: 'Development', default: true, resident: DEVELOPMENT_RESIDENT, demand: DEVELOPMENT_DEMAND }),
+  Object.freeze({ id: 'investigation', label: 'Read-only investigation', resident: ['read', 'glob', 'grep', 'context_compact'] as const, demand: [
     'read_image', 'web_search', 'web_fetch', 'session_search', 'session_inspect', 'artifact_read', 'compaction_history_inspect',
     'skill', 'job_list', 'job_output', 'lsp',
   ] as const }),
-  Object.freeze({ id: 'cordis', label: '开发与 Cordis', resident: DEVELOPMENT_RESIDENT, demand: [...DEVELOPMENT_DEMAND, ...CORDIS] }),
-  Object.freeze({ id: 'native', label: '经典直调', resident: DEVELOPMENT_RESIDENT, demand: DEVELOPMENT_DEMAND, native: [...DEVELOPMENT_RESIDENT, ...DEVELOPMENT_DEMAND] }),
-  Object.freeze({ id: 'chat', label: '纯对话', requiresRuntime: false }),
+  Object.freeze({ id: 'cordis', label: 'Development with Cordis', resident: DEVELOPMENT_RESIDENT, demand: [...DEVELOPMENT_DEMAND, ...CORDIS] }),
+  Object.freeze({ id: 'native', label: 'Classic direct calls', resident: DEVELOPMENT_RESIDENT, demand: DEVELOPMENT_DEMAND, native: [...DEVELOPMENT_RESIDENT, ...DEVELOPMENT_DEMAND] }),
+  Object.freeze({ id: 'chat', label: 'Pure conversation', requiresRuntime: false }),
 ])

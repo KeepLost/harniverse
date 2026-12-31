@@ -6,46 +6,51 @@ import { createScope } from '@deepseek-ai/dsh-scope'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool, TOOL_RUNTIME_SCHEDULER } from '@deepseek-ai/dsh-tools'
-import type { ToolExecutionToken, ToolPlanDraft } from '@deepseek-ai/dsh-tools'
+import { defaultSdkModule, readPlanSelection } from '../src/plan.ts'
+import type { ToolExecutionResult, ToolExecutionToken, ToolPlanDraft } from '@deepseek-ai/dsh-tools'
 import { PtcRuntime, type PtcRunRequest, type PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
 
 class Runtime extends PtcRuntime {
   readonly language = 'typescript'
   readonly isolation = 'fixture'
-  override get supportsRestricted(): boolean { return true }
-  resolve(request: PtcRunRequest) { return { ...request, cwd: '/test', timeoutMs: null } }
-  async run(_request: PtcRunRequest): Promise<PtcRunResult> { return { output: [] } }
+  last?: PtcRunRequest
+  constructor(ctx: Context, private readonly restrictedUnit = true) { super(ctx) }
+  override get supportsRestricted(): boolean { return this.restrictedUnit }
+  override get timeout(): { defaultMs: number; maxMs: number } { return { defaultMs: 5_000, maxMs: 60_000 } }
+  resolve(request: PtcRunRequest) { this.last = request; return { ...request, cwd: '/test', timeoutMs: 5_000 } }
+  async run(): Promise<PtcRunResult> { return { output: [] } }
 }
 
-async function mount(runtime = true) {
+async function mount(runtime: true | false | 'general' = true) {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  if (runtime) await ctx.plugin(Runtime)
+  const runtimeFiber = runtime === false ? undefined : await ctx.plugin(Runtime, runtime !== 'general')
   const id = SessionId('test')
   const agent = { id, session: ctx.sessions.create(id), status: 'idle' } as Agent
   let scope!: Context
   await ctx.plugin(Object.assign((inner: Context) => { scope = createScope(inner, agent).ctx }, { inject: ['tools', 'systemPrompt', 'sessions'] }))
   const templates = [
     { id: 'development', demand: ['read'], native: ['write'] },
-    { id: 'chat' },
+    { id: 'chat', requiresRuntime: false },
   ]
   const dispose = scope.tools.presentPlans(templates)
   const execute = vi.fn(async () => 'success')
-  const register = (name: string, providerId = 'tool-files') => ctx.tools.register({
+  const register = (name: string, providerId?: string) => ctx.tools.register({
     ...defineTool({ name, description: name, parameters: {}, output: {
       schema: { type: 'string' }, render: (_, value) => [{ type: 'text', text: value }],
-    }, execute }), providerId,
+    }, execute }),
+    ...providerId === undefined ? {} : { providerId },
   })
-  register('read')
-  const remove = register('write')
+  register('read', 'tool-files')
+  const remove = register('write', 'tool-files')
   const input = (name: string) => ({ name, agent, callId: CallId('call'), arguments: {}, signal: new AbortController().signal })
   const draft = (template: string, overrides: ToolPlanDraft['overrides'] = []): ToolPlanDraft => {
     const { revision, catalog } = ctx.tools.toolPlan(agent)!
     return { template, revision, catalog, overrides, changeId: `edit-${revision}` }
   }
-  return { ctx, agent, scope, templates, dispose, input, execute, remove, register, draft }
+  return { ctx, agent, scope, templates, dispose, input, execute, remove, register, draft, runtimeFiber }
 }
 
 describe('session-owned tool plans', () => {
@@ -103,5 +108,157 @@ describe('session-owned tool plans', () => {
     await childScope.dispose()
     dispose()
     expect(ctx.tools.get('write', agent)).toBeUndefined()
+  })
+})
+
+const text = async (promise: Promise<ToolExecutionResult>): Promise<string> => {
+  const result = await promise
+  const first = result.content[0]
+  return result.isError ? `error: ${first?.type === 'text' ? first.text : ''}` : 'ok'
+}
+
+describe('tool plan management', () => {
+  it('refuses malformed or conflicting template declarations', async () => {
+    const { ctx, scope, templates, dispose } = await mount()
+    expect(() => ctx.tools.presentPlans(templates)).toThrow(/requires a scoped context/)
+    expect(() => scope.tools.presentPlans([])).toThrow(/at least one template/)
+    expect(() => scope.tools.presentPlans([{ id: 'a' }, { id: 'a' }])).toThrow(/unique ids/)
+    expect(() => scope.tools.presentPlans([{ id: 'other' }])).toThrow(/conflicts with the templates already declared/)
+    dispose()
+    expect(() => scope.tools.presentPlans([{ id: 'later', requiresRuntime: false }])).not.toThrow()
+  })
+
+  it('renders no tool for a planned scope without a selection and projects only enabled registered members', async () => {
+    const { ctx, agent, register } = await mount()
+    expect((await ctx.systemPrompt.assemble({ scope: agent })).tools).toEqual([])
+    expect((await ctx.systemPrompt.assemble()).tools.map(tool => tool.name)).toEqual(['read', 'write'])
+    expect(ctx.tools.toolPlan(agent)).toBeUndefined()
+    expect(() => ctx.tools.applyToolPlan(agent, { template: '', revision: 1, catalog: '', changeId: 'x', overrides: [] })).toThrow(/runs without a tool plan/)
+    expect(ctx.tools.entries(agent)).toEqual([])
+    ctx.tools.initializeToolPlan(agent)
+    expect(ctx.tools.entries(agent).map(entry => [entry.definition.name, entry.module, entry.resident])).toEqual([
+      ['read', 'files', false],
+      ['write', 'files', true],
+    ])
+    register('later')
+    expect(ctx.tools.get('later', agent)).toBeUndefined()
+    expect(ctx.tools.get('read', agent)).toBeDefined()
+    const seq = agent.session.seq
+    ctx.tools.initializeToolPlan(agent)
+    expect(agent.session.seq).toBe(seq)
+  })
+
+  it('restores, copies, and refuses what it cannot read', async () => {
+    const { ctx, agent, scope } = await mount()
+    const plain = { id: SessionId('plain'), session: ctx.sessions.create(SessionId('plain')) } as Agent
+    expect(() =>{  ctx.tools.initializeToolPlan(plain) }).toThrow(/composed without tool plan templates/)
+    const child = { id: SessionId('child'), session: ctx.sessions.create(SessionId('child')) } as Agent
+    const childScope = createScope(scope, child, { parent: agent })
+    child.session.append('tools/plan', { revision: 'one', template: 'x', changeId: 'c', members: [] } as never)
+    expect(() =>{  ctx.tools.initializeToolPlan(child) }).toThrow(/cannot read/)
+    const fresh = { id: SessionId('fresh'), session: ctx.sessions.create(SessionId('fresh')) } as Agent
+    const freshScope = createScope(scope, fresh, { parent: agent })
+    expect(() =>{  ctx.tools.initializeToolPlan(fresh, { copyFrom: plain }) }).toThrow(/runs without a tool plan to copy/)
+    await freshScope.dispose()
+    ctx.tools.initializeToolPlan(agent)
+    const copied = { id: SessionId('copied'), session: ctx.sessions.create(SessionId('copied')) } as Agent
+    const copiedScope = createScope(scope, copied, { parent: agent })
+    ctx.tools.initializeToolPlan(copied, { copyFrom: agent })
+    expect(ctx.tools.selection(copied)).toEqual({ ...ctx.tools.selection(agent)!, members: [{ name: 'read', mode: 'demand', native: false }, { name: 'write', mode: 'resident', native: true }] })
+    expect(copied.session.events.at(-1)).toMatchObject({ type: 'tools/plan', data: { revision: 1, changeId: 'inherit:development' } })
+    await copiedScope.dispose()
+    await childScope.dispose()
+  })
+
+  it('previews members, re-imports a named template, and refuses stale or unknown drafts', async () => {
+    const { ctx, agent, register, draft, input } = await mount()
+    register('plain')
+    ctx.tools.initializeToolPlan(agent)
+    const preview = ctx.tools.toolPlan(agent, draft('', [{ id: 'read', mode: 'disabled', native: false }, { id: 'plain', mode: 'resident', native: true }]))!
+    expect(preview).toMatchObject({ revision: 2, template: 'development', headerChanged: true, templates: ['development', 'chat'] })
+    expect(preview.members.map(member => [member.id, member.provider, member.mode, member.native, member.available])).toEqual([
+      ['read', 'tool-files', 'disabled', false, true],
+      ['write', 'tool-files', 'resident', true, true],
+      ['plain', 'builtin', 'resident', true, true],
+    ])
+    expect(() => ctx.tools.toolPlan(agent, { ...draft('nowhere') })).toThrow(/no tool plan template "nowhere"/)
+    const imported = draft('chat')
+    expect(ctx.tools.toolPlan(agent, imported)).toMatchObject({ revision: 2, template: 'chat', bytes: 0, headerChanged: true })
+    expect(ctx.tools.applyToolPlan(agent, imported)).toMatchObject({ revision: 2, template: 'chat', bytes: 0, headerChanged: false })
+    expect(() => ctx.tools.applyToolPlan(agent, { ...imported, overrides: [{ id: 'read', mode: 'demand', native: false }] })).toThrow(/conflicts: this change id was already committed with other content/)
+    expect(ctx.tools.applyToolPlan(agent, imported)).toMatchObject({ revision: 2, template: 'chat' })
+    ctx.tools.applyToolPlan(agent, draft('development', []))
+    const slow = Promise.withResolvers<string>()
+    ctx.tools.register({
+      ...defineTool({ name: 'slow', description: 'slow', parameters: {}, output: {
+        schema: { type: 'string' }, render: (_, value) => [{ type: 'text', text: value }],
+      }, execute: () => slow.promise }), providerId: 'test',
+    })
+    ctx.tools.applyToolPlan(agent, draft('', [{ id: 'slow', mode: 'demand', native: true }]))
+    const pending = ctx.tools.execute({ ...input('slow'), callId: CallId('slow') })
+    expect(ctx.tools.toolPlan(agent)?.running).toBe(true)
+    slow.resolve('done')
+    await pending
+    expect(ctx.tools.toolPlan(agent)?.running).toBe(false)
+  })
+
+  it('refuses a template that needs a restricted runtime where none is composed', async () => {
+    const { ctx, agent } = await mount(false)
+    expect(() =>{  ctx.tools.initializeToolPlan(agent) }).toThrow(/restricted evaluation unit/)
+    ctx.tools.initializeToolPlan(agent, 'chat')
+    expect(ctx.tools.selection(agent)?.template).toBe('chat')
+  })
+
+  it('runs run_code in the restricted unit with the SDK bootstrap, and refuses without one', async () => {
+    const { ctx, agent, input } = await mount()
+    ctx.tools.initializeToolPlan(agent)
+    const runtime = ctx.get('ptcRuntime') as Runtime
+    const result = await ctx.tools.execute({ ...input('run_code'), arguments: { code: 'return 1', description: 'count' } })
+    if (result.isError) throw new Error(JSON.stringify(result.error))
+    expect(runtime.last).toMatchObject({ timeoutMs: 5_000 })
+    expect(String((runtime.last as { restricted?: { bootstrap?: string } }).restricted?.bootstrap)).toContain('globalThis.hv')
+    expect(await text(ctx.tools.execute({ ...input('run_code'), arguments: { code: 'return 1', description: 'x', sandbox_permissions: 'workspace-write', justification: 'wider' } })))
+      .toMatch(/error: .*not available to a session on a tool plan/)
+    // A runtime swapped for one without the unit after the plan was imported leaves the plan intact and refuses the program.
+    const swapped = await mount()
+    swapped.ctx.tools.initializeToolPlan(swapped.agent)
+    await swapped.runtimeFiber!.dispose()
+    await swapped.ctx.plugin(Runtime, false)
+    expect(swapped.ctx.tools.selection(swapped.agent)?.template).toBe('development')
+    expect(await text(swapped.ctx.tools.execute({ ...swapped.input('run_code'), arguments: { code: 'return 1', description: 'x' } })))
+      .toMatch(/error: .*restricted evaluation unit/)
+  })
+})
+
+describe('tool plan helpers', () => {
+  it('reads a recorded selection and refuses every malformed shape', () => {
+    const member = { name: 'read', mode: 'demand', native: false }
+    expect(readPlanSelection({ revision: 1, template: 't', changeId: 'c', members: [member] }))
+      .toEqual({ revision: 1, template: 't', members: [member] })
+    for (const data of [
+      null, 'x', 7,
+      { revision: 0, template: 't', members: [] }, { revision: 1.5, template: 't', members: [] }, { revision: '1', template: 't', members: [] },
+      { revision: 1, template: 7, members: [] }, { revision: 1, template: 't', members: 'x' },
+      { revision: 1, template: 't', members: ['x'] },
+      { revision: 1, template: 't', members: [{ name: 1, mode: 'demand', native: false }] },
+      { revision: 1, template: 't', members: [{ name: 'a', mode: 'other', native: false }] },
+      { revision: 1, template: 't', members: [{ name: 'a', mode: 'demand', native: 'yes' }] },
+    ]) {
+      expect(readPlanSelection(data)).toBeUndefined()
+    }
+    expect(defaultSdkModule('read')).toBe('files')
+    expect(defaultSdkModule('unlisted')).toBe('')
+  })
+
+  it('keeps serving a selection after its template declaration is gone', async () => {
+    const { ctx, agent, dispose, draft } = await mount()
+    expect(ctx.tools.has('read')).toBe(true)
+    ctx.tools.initializeToolPlan(agent, 'chat')
+    dispose()
+    expect(ctx.tools.plans(agent)).toBeUndefined()
+    expect(ctx.tools.toolPlan(agent)).toMatchObject({ revision: 1, templates: [] })
+    expect(ctx.tools.applyToolPlan(agent, draft('', [{ id: 'read', mode: 'disabled', native: false }]))).toMatchObject({ revision: 2, templates: [] })
+    expect(ctx.tools.entries(agent)).toEqual([])
+    expect(() => ctx.tools.toolPlan(agent, { ...draft('nowhere') })).toThrow(/no tool plan template "nowhere"; offered: none/)
   })
 })

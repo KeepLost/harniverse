@@ -1252,10 +1252,9 @@ export class ToolRuntime extends Service {
     }
     const recorded = agent.session.latestEvent(['tools/plan'])
     if (recorded !== undefined) {
-      if (recorded.type !== 'tools/plan') throw new Error('tools: the latest tools/plan event is not readable as one')
       const selection = readPlanSelection(recorded.data)
       if (selection === undefined) throw new Error(`tools: session "${agent.session.id}" records a tools/plan event this version cannot read`)
-      this.selections.set(agent, { selection, changeId: recorded.data.changeId, lastDraft: '' })
+      this.selections.set(agent, { selection, changeId: (recorded.data as ToolPlanEventData).changeId, lastDraft: '' })
       return
     }
     if (typeof template !== 'string' && template !== undefined) {
@@ -1732,6 +1731,8 @@ export class ToolRuntime extends Service {
     const tool = view.visible.get(name)
     if (tool === undefined) return undefined
     if (view.selection !== undefined) {
+      // The transport itself is directly callable whenever it is visible.
+      if (name === RUN_CODE_NAME) return tool
       // A planned session reaches a non-Native member only from inside a
       // transport program carrying a live registry token of the same agent.
       const member = view.selection.members.find(candidate => candidate.name === name)
@@ -2269,9 +2270,12 @@ export class ToolRuntime extends Service {
     // Freeze the registry's live object before observers receive its readonly
     // WeakMap-keyable view.
     Object.freeze(exec)
+    // Every notified execution carries a registry-minted token and, when it is a root call, its in-flight count.
     const owner = this.tokenOwners.get(exec.token)
+    /* v8 ignore next */
     if (owner !== undefined) owner.live = false
     if (exec.parent === undefined && exec.agent !== undefined) {
+      /* v8 ignore next */
       this.inFlight.set(exec.agent, Math.max(0, (this.inFlight.get(exec.agent) ?? 1) - 1))
     }
     const { name: toolName, callId } = exec

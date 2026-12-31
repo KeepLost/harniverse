@@ -60,3 +60,19 @@ describe('authorized SDK projection', () => {
     expect(sdk.calls).toEqual([['lazy', {}]])
   })
 })
+
+describe('authorized SDK projection edges', () => {
+  it('quotes exotic segments, keeps declared relations to reachable members, and drops the rest', () => {
+    const shell = { ...entry('shell', 'bash-persistent', {
+      relations: [{ to: 'job_output', when: 'background branches' }, { to: 'jobs.job_list' }, { to: 'nowhere' }],
+    }), resident: true }
+    shell.definition.description = ''
+    const jobs = { ...entry('jobs', 'job_output', { overview: 'Background work' }), resident: true }
+    const sdk = sandbox([shell, jobs, entry('jobs', 'job_list')])
+    expect(sdk.system).toContain('`hv.shell["bash-persistent"](')
+    expect(sdk.system).not.toContain('nowhere')
+    expect(sdk.system).toContain('Related: hv.jobs.job_output (background branches); hv.jobs.job_list.')
+    expect(sdk.inspect('hv.jobs')).toContain('hv.jobs.job_output(')
+    expect(sdk.inspect('hv.shell["bash-persistent"]')).toContain('hv.jobs.job_output — background branches')
+  })
+})

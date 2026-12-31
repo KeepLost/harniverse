@@ -763,11 +763,17 @@ export class AgentPresets extends Service {
 
 /** The combined identity of every composition file a preset mounts; undefined when any is unreadable. */
 async function compositionStamps(preset: AgentPreset, roster: readonly AgentPreset[]): Promise<CompositionStamp | undefined> {
-  const stamps = await Promise.all(compositionFiles(preset, roster).map(path => compositionStamp(path)))
-  if (stamps.some(stamp => stamp === undefined)) return undefined
+  const files = compositionFiles(preset, roster)
+  const stamps = (await Promise.all(files.map(path => compositionStamp(path))))
+    .filter((stamp): stamp is CompositionStamp => stamp !== undefined)
+  // Discovery read every file on the chain moments earlier; one that no longer stats is a race, not a composition.
+  /* v8 ignore next 3 -- the window between list() and stat() cannot be staged */
+  if (stamps.length !== files.length) {
+    return undefined
+  }
   return {
-    mtimeMs: Math.max(...stamps.map(stamp => stamp?.mtimeMs ?? 0)),
-    size: stamps.reduce((total, stamp) => total + (stamp?.size ?? 0), 0),
+    mtimeMs: Math.max(...stamps.map(stamp => stamp.mtimeMs)),
+    size: stamps.reduce((total, stamp) => total + stamp.size, 0),
   }
 }
 

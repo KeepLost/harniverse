@@ -4711,9 +4711,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the selection, or `undefined` when the agent runs without a plan.',
       },
       {
-        signature: 'initializeToolPlan(agent: Agent, template?: string | { readonly copyFrom: Agent }): void',
+        signature: 'initializeToolPlan( agent: Agent, template?: string | { readonly copyFrom: Agent }, ): void',
         description: 'Give an agent its session-owned selection before publication: restore the selection its log records, or copy a template into a fresh session. A restored selection is never re-appended and creation arguments never override it.',
         parameters: [{ name: 'agent', description: 'the agent being set up, composed under a scope that declares templates.' }, { name: 'template', description: 'the template a fresh session copies; omitted takes the declared default. `{ copyFrom }` copies another agent\'s committed selection instead, so a child that inherits its parent\'s composition starts on the parent\'s tools.' }],
+        returns: 'Nothing; the selection is recorded in the session log and enforced from here on.',
         throws: ['when the scope declares no templates, when a fresh session names no offered template, when the template needs a restricted runtime the deployment lacks, when the agent to copy from runs without a plan, or when the recorded event is unreadable.'],
       },
       {
@@ -4724,10 +4725,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['when the draft names no offered template.'],
       },
       {
-        signature: 'async applyToolPlan(agent: Agent, draft: ToolPlanDraft): Promise<ToolPlanView>',
+        signature: 'applyToolPlan(agent: Agent, draft: ToolPlanDraft): ToolPlanView',
         description: 'Commit a previewed draft as the session\'s next selection. The event is the record; calls prepared under the earlier revision or against a replaced registration are refused at dispatch. Retrying the committed draft returns the committed state without appending again.',
         parameters: [{ name: 'agent', description: 'the agent whose selection changes.' }, { name: 'draft', description: 'the previewed change.' }],
-        returns: 'the committed state.',
+        returns: 'The committed state.',
         throws: ['a conflict when the revision or the registered catalog moved, the change id was committed with other content, or the template is unknown.'],
       },
       {
@@ -10487,7 +10488,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolRuntime',
-    declaration: 'export class ToolRuntime extends Service {\n    static inject;\n    static Config: z<Config>;\n    readonly [TOOL_RUNTIME_SCHEDULER]: ToolRuntimeScheduler;\n    constructor(ctx: Context, config: Config = {});\n    presentAs(mode: ToolPresentationMode): () => void;\n    presentPlans(templates: readonly ToolPlanTemplate[]): () => void;\n    plans(scope?: ScopeKey): readonly ToolPlanTemplate[] | undefined;\n    entries(agent: Agent): NavigationEntry[];\n    selection(agent: Agent): ToolPlanSelection | undefined;\n    initializeToolPlan(agent: Agent, template?: string | {\n        readonly copyFrom: Agent;\n    }): void;\n    toolPlan(agent: Agent, draft?: ToolPlanDraft): ToolPlanView | undefined;\n    async applyToolPlan(agent: Agent, draft: ToolPlanDraft): Promise<ToolPlanView>;\n    presentWith(presenters: ToolPresenters): () => void;\n    presenterFor(name: string, scope?: ScopeKey): ToolPresenters | undefined;\n    register(definition: ToolDefinition): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    guard(guard: ToolGuard): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    schemas(scope?: ScopeKey): ToolSchema[];\n    has(name: string, scope?: ScopeKey): boolean;\n    executionMode(exec: ToolExecutionInput): ToolExecutionMode;\n    async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>;\n}',
+    declaration: 'export class ToolRuntime extends Service {\n    static inject;\n    static Config: z<Config>;\n    readonly [TOOL_RUNTIME_SCHEDULER]: ToolRuntimeScheduler;\n    constructor(ctx: Context, config: Config = {});\n    presentAs(mode: ToolPresentationMode): () => void;\n    presentPlans(templates: readonly ToolPlanTemplate[]): () => void;\n    plans(scope?: ScopeKey): readonly ToolPlanTemplate[] | undefined;\n    entries(agent: Agent): NavigationEntry[];\n    selection(agent: Agent): ToolPlanSelection | undefined;\n    initializeToolPlan(agent: Agent, template?: string | {\n        readonly copyFrom: Agent;\n    }): void;\n    toolPlan(agent: Agent, draft?: ToolPlanDraft): ToolPlanView | undefined;\n    applyToolPlan(agent: Agent, draft: ToolPlanDraft): ToolPlanView;\n    presentWith(presenters: ToolPresenters): () => void;\n    presenterFor(name: string, scope?: ScopeKey): ToolPresenters | undefined;\n    register(definition: ToolDefinition): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    guard(guard: ToolGuard): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    schemas(scope?: ScopeKey): ToolSchema[];\n    has(name: string, scope?: ScopeKey): boolean;\n    executionMode(exec: ToolExecutionInput): ToolExecutionMode;\n    async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>;\n}',
   },
   {
     name: 'ToolRuntimeScheduler',

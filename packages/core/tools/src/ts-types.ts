@@ -197,10 +197,9 @@ function renderSupportedSchema(schema: DisplayNode, indent: number): TypeDocumen
       finish(typeDocument(`unknown /* see original schema ${display.unknownAt} */`))
       continue
     }
-    if (isUnion(display) || display.oneOf !== undefined) {
+    if (isUnion(display)) {
       frame.kind = 'union'
-      frame.children = Array.from(isUnion(display) ? display.union : display.oneOf as JsonSchemaNode[],
-        child => ({ node: child, indent: frame.indent }))
+      frame.children = Array.from(display.union, child => ({ node: child, indent: frame.indent }))
       frame.childIndex = 0
       frame.childDocuments = []
       frame.phase = 'children'
@@ -209,14 +208,13 @@ function renderSupportedSchema(schema: DisplayNode, indent: number): TypeDocumen
     const node: JsonSchemaNode = display
     if (node.type === undefined) {
       // A literal without a declared type is its own evident type.
+      // The normalizer hands over only scalar literals, so neither needs a fallback here.
       if (Object.hasOwn(node, 'const')) {
-        const value = node.const
-        finish(typeDocument(isScalar(value) ? JSON.stringify(value) : 'unknown'))
+        finish(typeDocument(JSON.stringify(node.const)))
         continue
       }
       if (node.enum !== undefined) {
-        const values = node.enum.filter(isScalar).map(value => JSON.stringify(value))
-        finish(typeDocument(values.length > 0 ? values.join(' | ') : 'unknown'))
+        finish(typeDocument(node.enum.map(value => JSON.stringify(value)).join(' | ')))
         continue
       }
       finish(typeDocument('JsonValue'))
@@ -243,7 +241,7 @@ function renderSupportedSchema(schema: DisplayNode, indent: number): TypeDocumen
         break
       case 'object': {
         const open = node.additionalProperties !== false
-        const entries = Object.entries(node.properties ?? {})
+        const entries = Object.entries(node.properties as Record<string, JsonSchemaNode>)
         if (entries.length === 0) {
           finish(typeDocument(open ? 'Record<string, JsonValue>' : 'Record<string, never>'))
         } else {
@@ -328,7 +326,7 @@ function assemble(frame: NormalizeFrame): DisplayNode {
     return { type: 'array', items: parts[0] as JsonSchemaNode, ...description(node) }
   }
   const properties: Record<string, DisplayNode> = {}
-  slots.forEach((slot, index) => { properties[slot.name ?? ''] = parts[index] as DisplayNode })
+  slots.forEach((slot, index) => { properties[slot.name as string] = parts[index] as DisplayNode })
   return {
     type: 'object',
     properties: properties as Record<string, JsonSchemaNode>,
@@ -345,7 +343,7 @@ function literalNode(node: Record<string, unknown>, at: string): DisplayNode {
   if (!has(node, 'enum') && !has(node, 'const')) return description(node)
   const values = has(node, 'const') ? [node.const] : node.enum
   if (!Array.isArray(values) || values.length === 0 || !values.every(isScalar)) throw new Error(`${at} declares a non-scalar literal without a type`)
-  return { ...(has(node, 'const') ? { const: node.const as JsonSchemaScalar } : { enum: values as JsonSchemaScalar[] }), ...description(node) } as JsonSchemaNode
+  return { ...(has(node, 'const') ? { const: node.const as JsonSchemaScalar } : { enum: values }), ...description(node) }
 }
 
 /** A scalar node: its type with type-correct `enum`/`const`; a literal that contradicts the type is malformed. */
@@ -374,8 +372,7 @@ function scalarNode(node: Record<string, unknown>, type: string, at: string): Di
  * malformed structure (non-objects, misplaced containers, cycles) throws so
  * the whole schema degrades to `unknown`.
  */
-function displayNormalize(root: unknown): DisplayNode {
-  if (!record(root)) throw new Error('schema must be an object')
+function displayNormalize(root: Record<string, unknown>): DisplayNode {
   if (root.$schema !== undefined && typeof root.$schema !== 'string') throw new Error('$schema must be a string')
   const path = new Set<object>()
   let rootDisplay: DisplayNode | undefined

@@ -729,11 +729,13 @@ describe('context_compact from inside a program', () => {
     test.ctx.tools.register(defineTool({
       name: 'composite',
       description: 'Runs context_compact as a sub-call.',
-      parameters: {},
+      parameters: { reason: { type: 'string' }, from: { type: 'number' }, to: { type: 'number' } },
       output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
-      async execute(_args, exec) {
+      async execute(args: { reason?: string; from?: number; to?: number }, exec) {
         const result = await test.ctx.tools.execute({
-          signal: exec.signal, callId: CallId('nested'), name: 'context_compact', arguments: { reason: 'phase complete' }, agent, parent: exec.token,
+          signal: exec.signal, callId: CallId('nested'), name: 'context_compact',
+          arguments: { reason: args.reason ?? 'phase complete', ...args.from === undefined ? {} : { from: args.from }, ...args.to === undefined ? {} : { to: args.to } },
+          agent, parent: exec.token,
         })
         const first = result.content[0]
         const value = result.value
@@ -757,7 +759,7 @@ describe('context_compact from inside a program', () => {
     })
     const refusal = refused.content[0]
     expect(refusal?.type).toBe('text')
-    expect(String(refusal?.type === 'text' ? refusal.text : '').includes('cannot run inside another tool')).toBe(true)
+    expect((refusal?.type === 'text' ? refusal.text : '').includes('cannot run inside another tool')).toBe(true)
     expect(legacy.compact.compactIfNeeded).not.toHaveBeenCalled()
     const { ctx, agent, inner, boundary, compact, inject } = await planned()
     for (const callId of ['a', 'b']) {
@@ -778,16 +780,49 @@ describe('context_compact from inside a program', () => {
     expect(compact.compactIfNeeded).toHaveBeenCalledTimes(2)
   })
 
-  it('reports a failed request to the model instead of losing it', async () => {
-    const { ctx, agent, boundary, compact, inject } = await planned()
-    compact.compactIfNeeded.mockRejectedValueOnce(new Error('engine offline'))
+  it('runs a queued span through compactRegion and reports a failed request to the model', async () => {
+    const { ctx, agent, boundary, compact, inject, inner } = await planned()
+    for (let turn = 1; turn <= 3; turn += 1) {
+      agent.session.append('turn/start', { turn })
+      agent.session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: `closed user ${turn}` }],
+        source: { kind: 'user' },
+      }), { surfaceOp: 'append' })
+      agent.session.append('turn/end', { turn, reason: { kind: 'completed' } })
+    }
+    agent.session.append('turn/start', { turn: 4 })
+    await ctx.tools.execute({
+      signal: new AbortController().signal, callId: CallId('span'), name: 'composite', arguments: { reason: 'early scratch work', from: 2, to: 3 }, agent,
+    })
+    // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- a non-Error failure is the subject
+    compact.compactIfNeeded.mockRejectedValueOnce('engine offline')
+    await ctx.tools.execute({ signal: new AbortController().signal, callId: CallId('whole'), name: 'composite', arguments: {}, agent })
+    expect(inner).toHaveLength(2)
+    expect(compact.compactRegionMock).not.toHaveBeenCalled()
+    await boundary()
+    expect(compact.compactRegionMock).toHaveBeenCalledWith(expect.any(Number), expect.any(Number), agent, expect.anything())
+    const reports = inject.mock.calls.map((call) => {
+      const block = call[0]?.content[0]
+      return block?.type === 'text' ? block.text : ''
+    })
+    expect(reports[0]).toContain('Compacted positions 2–3 (4 history items, ~321 tokens)')
+    expect(reports[1]).toContain('Compaction request failed: engine offline')
+    await boundary()
+    expect(inject).toHaveBeenCalledTimes(2)
+  })
+
+  it('propagates an abort that lands while a queued request runs', async () => {
+    const { ctx, agent, compact, inject } = await planned()
+    const controller = new AbortController()
+    compact.compactIfNeeded.mockImplementationOnce(() => {
+      controller.abort(new Error('user stopped'))
+      // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- a non-Error failure is the subject
+      return Promise.reject('aborted')
+    })
     await ctx.tools.execute({ signal: new AbortController().signal, callId: CallId('composite'), name: 'composite', arguments: {}, agent })
-    await boundary()
-    const notice = inject.mock.calls[0]?.[0]
-    expect(notice?.content[0]?.type).toBe('text')
-    const report = notice?.content[0]
-    expect(String(report?.type === 'text' ? report.text : '')).toContain('Compaction request failed: engine offline')
-    await boundary()
-    expect(compact.compactIfNeeded).toHaveBeenCalledTimes(1)
+    await expect(ctx.waterfall(
+      'agent/request', { agent, turn: 1, step: 1, signal: controller.signal }, () => Promise.resolve({ provider: 'p', model: 'm' } as never),
+    )).rejects.toThrow('aborted')
+    expect(inject).not.toHaveBeenCalled()
   })
 })

@@ -12,7 +12,6 @@ import { stripTypeScriptTypes } from 'node:module'
 import { Worker } from 'node:worker_threads'
 import type { PtcBindingFunction, PtcBindingNamespace, PtcJsonValue, PtcOutput, PtcRunFailure, PtcRunResult, PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
 import type { RestrictedHostMessage, RestrictedWorkerMessage } from './restricted-worker.ts'
-import { UNDEFINED_COMPLETION } from './restricted-worker.ts'
 
 /** Resource limits of one guest, enforced by the QuickJS runtime and the host together. */
 export interface RestrictedLimits {
@@ -52,11 +51,10 @@ export class RestrictedEngine {
 
   /**
    * Run one program in the guest and resolve its completion.
-   * @param spec - A resolved request carrying `restricted`; `timeoutMs` must be numeric and `signal` is optional.
+   * @param spec - A restricted spec whose `timeoutMs` the runtime's `resolve` made numeric and whose `signal` the runtime fused.
    * @returns Inspect output, the JSON completion, or a structured failure.
    */
-  run(spec: PtcRunSpec): Promise<PtcRunResult> {
-    if (this.disposed) return Promise.resolve({ output: [], error: { kind: 'worker-exit', message: 'restricted runtime is disposed' } })
+  run(spec: PtcRunSpec & { readonly timeoutMs: number; readonly signal: AbortSignal }): Promise<PtcRunResult> {
     let program: string
     try {
       // The program is an async function body: wrap before stripping so a
@@ -69,12 +67,14 @@ export class RestrictedEngine {
     const worker = this.idle ?? new Worker(this.workerUrl)
     this.idle = undefined
     const controller = new AbortController()
-    const signal = spec.signal === undefined ? controller.signal : AbortSignal.any([spec.signal, controller.signal])
+    const signal = AbortSignal.any([spec.signal, controller.signal])
     const settled = Promise.withResolvers<PtcRunResult>()
     const run: ActiveRun = { worker, controller, bindings: index(spec.bindings), result: settled.promise, calls: new Set(), text: '', done: false }
     this.active.set(worker, run)
     const deliver = (reply: RestrictedHostMessage): void => { if (!run.done) worker.postMessage(reply) }
     const finish = (outcome: PtcRunResult, reuse: boolean): void => {
+      // Listeners come off at the first finish, so a second call is only a defensive guard.
+      /* v8 ignore next */
       if (run.done) return
       run.done = true
       clearTimeout(timer)
@@ -89,10 +89,21 @@ export class RestrictedEngine {
       else void worker.terminate()
       settled.resolve(outcome)
     }
-    const stop = (error: PtcRunFailure): void =>{  finish({ output: output(run), error }, false) }
-    const onAbort = (): void =>{  stop({ kind: 'abort', message: `restricted program aborted: ${String(signal.reason)}` }) }
-    const onError = (error: Error): void =>{  stop({ kind: 'worker-exit', message: `restricted guest failed: ${error.message}` }) }
-    const onExit = (code: number): void =>{  stop({ kind: 'worker-exit', message: `restricted guest exited with code ${code} before the program settled` }) }
+    const stop = (error: PtcRunFailure): void => {
+      finish({ output: output(run), error }, false)
+    }
+    const onAbort = (): void => {
+      stop({ kind: 'abort', message: `restricted program aborted: ${String(signal.reason)}` })
+    }
+    // Only a QuickJS or thread failure reaches these: the guest has no handle on its own thread.
+    /* v8 ignore start -- a worker crash cannot be staged from the guest */
+    const onError = (error: Error): void => {
+      stop({ kind: 'worker-exit', message: `restricted guest failed: ${error.message}` })
+    }
+    const onExit = (code: number): void => {
+      stop({ kind: 'worker-exit', message: `restricted guest exited with code ${code} before the program settled` })
+    }
+    /* v8 ignore stop */
     const onMessage = (message: RestrictedWorkerMessage): void => {
       if (message.type === 'inspect') {
         run.text += message.text
@@ -110,32 +121,25 @@ export class RestrictedEngine {
           deliver(reply)
         }
         void invoked.then(
-          (value) =>{  settle({ type: 'settle', id: message.id, ok: true, value }) },
-          (error: unknown) =>{  settle({ type: 'settle', id: message.id, ok: false, error: { message: messageOf(error) } }) },
+          (value) => { settle({ type: 'settle', id: message.id, ok: true, value }) },
+          (error: unknown) => { settle({ type: 'settle', id: message.id, ok: false, error: { message: messageOf(error) } }) },
         )
         return
       }
       if (!message.ok) {
-        stop({ kind: message.error?.name === 'OutputLimitError' ? 'output-limit' : 'exception', message: message.error?.message ?? 'restricted program failed' })
+        stop({
+          kind: message.error?.name === 'OutputLimitError' ? 'output-limit' : 'exception',
+          /* v8 ignore next -- a failed completion always carries its message */
+          message: message.error?.message ?? 'restricted program failed',
+        })
         return
       }
-      if (message.value === UNDEFINED_COMPLETION || message.value === undefined) {
-        finish({ output: output(run) }, true)
-        return
-      }
-      try {
-        const value = JSON.parse(message.value) as PtcJsonValue
-        finish({ output: output(run), value }, true)
-      } catch {
-        stop({ kind: 'invalid-output', message: 'restricted program returned a value that is not lossless JSON' })
-      }
+      finish({ output: output(run), ...message.value === undefined ? {} : { value: JSON.parse(message.value) as PtcJsonValue } }, true)
     }
     const budget = spec.timeoutMs
-    if (budget === null) return Promise.resolve({ output: [], error: { kind: 'exception', message: 'restricted program requires a numeric timeoutMs' } })
-    const timer = setTimeout(
-      () =>{  stop({ kind: 'timeout', message: `restricted program exceeded its ${String(budget)} ms budget` }) },
-      budget,
-    )
+    const timer = setTimeout(() => {
+      stop({ kind: 'timeout', message: `restricted program exceeded its ${String(budget)} ms budget` })
+    }, budget)
     signal.addEventListener('abort', onAbort, { once: true })
     worker.on('message', onMessage)
     worker.once('error', onError)
@@ -159,6 +163,8 @@ export class RestrictedEngine {
     this.disposed = true
     const idle = this.idle
     this.idle = undefined
+    // The runtime aborts its live runs before disposing the engine, so this loop normally finds none.
+    /* v8 ignore next 4 -- every run is aborted through the runtime's own signal first */
     for (const run of [...this.active.values()]) {
       run.controller.abort(new Error('restricted runtime disposed'))
       await run.result

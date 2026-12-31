@@ -280,3 +280,19 @@ describe('projectBindingSchema', () => {
     })
   })
 })
+
+describe('jsonSchemaToTs display edges', () => {
+  it('renders literals without a type and rejects what does not read back', () => {
+    expect(jsonSchemaToTs({ type: 'object', properties: { a: { const: 5 }, b: { enum: ['x', 'y'] }, c: {} } }))
+      .toBe('{\n  a?: 5;\n  b?: "x" | "y";\n  c?: JsonValue;\n} & Record<string, JsonValue>')
+    expect(jsonSchemaToTs({ type: 'object' })).toBe('Record<string, JsonValue>')
+    expect(jsonSchemaToTs({ type: 5 })).toBe('unknown')
+    expect(jsonSchemaToTs({ type: ['string', 'string'], enum: ['a'] })).toBe('unknown /* see original schema # */')
+    expect(jsonSchemaToTs({ type: 'object', properties: { a: { type: 'object', const: 1 } } }))
+      .toContain('a?: unknown /* see original schema #/properties/a */;')
+    expect(jsonSchemaToTs({ type: 'array', items: 7 })).toBe('unknown')
+    expect(jsonSchemaToTs({ type: 'integerx' })).toBe('unknown')
+    expect(jsonSchemaToTs({ type: 'object', properties: { a: { type: 'string' } }, additionalProperties: 'yes' })).toBe('unknown')
+    expect(jsonSchemaToTs({ $schema: 7 })).toBe('unknown')
+  })
+})

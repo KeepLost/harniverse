@@ -32,7 +32,7 @@ import type { ToolPresentationMode } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-tools'
 // Type-only: brings the `ctx.agentPresets` Context merge into this program.
 import type {} from '@deepseek-ai/dsh-agent-presets'
-import { PLAN_TEMPLATES, TOOL_PLAN_CHOICE } from './plans.ts'
+import { DEFAULT_TOOL_PLAN, PLAN_TEMPLATES, TOOL_PLAN_CHOICE } from './plans.ts'
 
 /** Cordis plugin name. */
 export const name = 'tool-presentation'
@@ -106,15 +106,12 @@ function presentFuture(ctx: Context): void {
     rosterCtx.agentPresets.declareChoice({
       id: TOOL_PLAN_CHOICE,
       label: 'Tool plan',
-      ...(() => {
-        const id = PLAN_TEMPLATES.find(template => template.default === true)?.id
-        return id === undefined ? {} : { default: id }
-      })(),
+      default: DEFAULT_TOOL_PLAN,
       values: () => PLAN_TEMPLATES.map((template) => {
         const usable = template.requiresRuntime === false || ctx.get('ptcRuntime')?.supportsRestricted === true
         return {
           id: template.id,
-          label: template.label ?? template.id,
+          label: template.label,
           available: usable,
           ...usable ? {} : { unavailableReason: 'this host composes no PTC runtime with a restricted evaluation unit', hint: 'Load @deepseek-ai/dsh-ptc-runtime-node, or choose a plan that enables no tool.' },
         }
