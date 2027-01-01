@@ -9,8 +9,10 @@
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import type { PromptAssembly } from '@deepseek-ai/dsh-system-prompt'
 import { launchWebScaffold, type WebScaffold } from './scaffold.ts'
+
+/** One assembled prompt, named from the scaffold's own registry so the test adds no package dependency. */
+type PromptAssembly = Awaited<ReturnType<WebScaffold['ctx']['systemPrompt']['assemble']>>
 
 const SHIPPED_PRESETS = fileURLToPath(new URL('../../cli/config/agent-presets', import.meta.url))
 
@@ -58,7 +60,7 @@ describe('web e2e: tool guidance follows the tool plan', () => {
     for (const name of RESIDENT) expect(sections).toContain(name)
     for (const name of ON_DEMAND) expect(sections).not.toContain(name)
     const agent = scaffold.ctx.agents.get(SessionId('tool-guidance-development'))!
-    const onDemand = scaffold.ctx.tools.entries(agent).filter(entry => entry.resident === false)
+    const onDemand = scaffold.ctx.tools.entries(agent).filter(entry => !entry.resident)
     expect(onDemand.map(entry => entry.definition.name)).toContain('web_search')
     expect(onDemand.find(entry => entry.definition.name === 'web_search')?.guidance).toContain('Use the web_search tool')
   })

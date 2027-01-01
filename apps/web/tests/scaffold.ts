@@ -856,8 +856,12 @@ function normalizeAria(snapshot: string, workspaceCwd: string): string {
     // Seeded compaction prices realized file paths, whose length differs
     // between local worktrees and CI scratch directories.
     .replace(/(Compacted \d+ history items \(~)\d+( tokens\))/g, '$1{{tokens}}$2')
-    // Message IconActions clocks widen by calendar day/year; collapse every
-    // format so goldens stay stable across midnight and year changes.
+    // Message IconActions clocks widen by calendar day and by year; collapse
+    // every format so goldens stay stable across midnight and year changes.
+    // The English forms keep a date token: `7/25 12:00` within the year,
+    // `2026-7-25 12:00` across one.
+    .replace(/(?<![\d/])\d{1,2}\/\d{1,2} (?=\d{2}:\d{2}(?!\d))/g, '{{date}} ')
+    .replace(/(?<!\d)\d{4}-\d{1,2}-\d{1,2} (?=\d{2}:\d{2}(?!\d))/g, '{{date}} ')
     .replace(/\d{4}年\d{1,2}月\d{1,2}日 \d{2}:\d{2}/g, '{{clock}}')
     .replace(/\d{1,2}月\d{1,2}日 \d{2}:\d{2}/g, '{{clock}}')
     .replace(/(?<!\d)\d{1,2}:\d{2}:\d{2}(?:\.\d+)?(?:\s*[AP]M)?(?!\d)/gi, '{{clock}}')

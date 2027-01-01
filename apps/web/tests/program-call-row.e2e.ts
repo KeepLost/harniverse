@@ -103,7 +103,6 @@ describe.skipIf(MODE === 'record')('web e2e: program call header over a long sub
     // The seed was recorded at 16:13 UTC, which is already the next day east
     // of UTC+8: the golden must not depend on the runner timezone.
     const capture = async () => (await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd))
-      .replace(/\b\d{1,2}\/\d{1,2}(?= \{\{clock\}\})/g, '{{date}}')
     await compareGoldenWhenSettled(UI_EXPECTED, capture, MODE)
   }, 60_000)
 
