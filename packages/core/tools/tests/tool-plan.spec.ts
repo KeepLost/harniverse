@@ -38,14 +38,14 @@ async function mount(runtime: true | false | 'general' = true) {
   ]
   const dispose = scope.tools.presentPlans(templates)
   const execute = vi.fn(async () => 'success')
-  const register = (name: string, providerId?: string) => ctx.tools.register({
-    ...defineTool({ name, description: name, sdk: { module: 'files' }, parameters: {}, output: {
+  const register = (name: string, providerId?: string, guide?: string) => ctx.tools.register({
+    ...defineTool({ name, description: name, sdk: { module: 'files', ...guide === undefined ? {} : { guide } }, parameters: {}, output: {
       schema: { type: 'string' }, render: (_, value) => [{ type: 'text', text: value }],
     }, execute }),
     ...providerId === undefined ? {} : { providerId },
   })
-  register('read', 'tool-files')
-  const remove = register('write', 'tool-files')
+  register('read', 'tool-files', 'READ GUIDE')
+  const remove = register('write', 'tool-files', 'WRITE GUIDE')
   const input = (name: string) => ({ name, agent, callId: CallId('call'), arguments: {}, signal: new AbortController().signal })
   const draft = (template: string, overrides: ToolPlanDraft['overrides'] = []): ToolPlanDraft => {
     const { revision, catalog } = ctx.tools.toolPlan(agent)!
@@ -149,7 +149,7 @@ describe('tool plan management', () => {
     expect(agent.session.seq).toBe(seq)
   })
 
-  it('keeps tool guidance with the plan: declared up front in the prompt, on demand through inspect, disabled nowhere', async () => {
+  it('keeps prompt guidance for direct calls only, and shows the guide beside a declaration the SDK alone reaches', async () => {
     const { ctx, agent, draft } = await mount()
     const guidance = (name: string, tools: string[]) => ctx.systemPrompt.section({ name: `tool:${name}`, order: 100, tools, text: `${tools.join('+')} GUIDANCE` })
     guidance('read', ['read'])
@@ -161,24 +161,37 @@ describe('tool plan management', () => {
     const providers = (assembly: Awaited<ReturnType<typeof ctx.systemPrompt.assemble>>) =>
       assembly.contexts.filter(entry => entry.name === 'providers').map(entry => entry.text)
 
-    // An unplanned scope reaches both tools, so it reads both; a tool nobody
-    // registers leaves its contribution out.
+    // An unplanned scope calls both tools directly, so it reads both; a tool
+    // nobody registers leaves its contribution out.
     expect(named(await ctx.systemPrompt.assemble())).toEqual([['tool:read', 'read GUIDANCE'], ['tool:write', 'write GUIDANCE']])
     expect(providers(await ctx.systemPrompt.assemble())).toEqual(['READ PROVIDERS'])
     const names = async () => named(await ctx.systemPrompt.assemble({ scope: agent }))
     const contexts = async () => providers(await ctx.systemPrompt.assemble({ scope: agent }))
 
     ctx.tools.initializeToolPlan(agent)
-    // `read` is on demand: its guidance leaves the prompt and travels in the catalog; `write` is native, so the model reads it up front.
+    // `read` is reached through the SDK only: its prompt guidance, written for a
+    // direct call, stays out and its guide stands beside the declaration;
+    // `write` takes direct calls, so the model reads its guidance up front and
+    // its declaration keeps the description.
     expect(await names()).toEqual([['tool:write', 'write GUIDANCE']])
     expect(await contexts()).toEqual([])
-    expect(ctx.tools.entries(agent).map(entry => [entry.definition.name, entry.guidance])).toEqual([['read', 'read GUIDANCE'], ['write', undefined]])
-    expect(navigation(ctx.tools.entries(agent)).setup).toContain('"guidance":"read GUIDANCE"')
+    expect(ctx.tools.entries(agent).map(entry => [entry.definition.name, entry.native])).toEqual([['read', false], ['write', true]])
+    expect(navigation(ctx.tools.entries(agent)).setup).toContain('"description":"READ GUIDE"')
     expect(navigation(ctx.tools.entries(agent)).system).not.toContain('GUIDANCE')
 
     ctx.tools.applyToolPlan(agent, draft('development', [{ id: 'read', mode: 'resident', native: false }]))
+    expect(await names()).toEqual([['tool:write', 'write GUIDANCE']])
+    expect(await contexts()).toEqual([])
+    expect(navigation(ctx.tools.entries(agent)).system).toContain('`tools.files.read(')
+    expect(navigation(ctx.tools.entries(agent)).system).toContain('READ GUIDE')
+    expect(navigation(ctx.tools.entries(agent)).system).toContain('`tools.files.write(')
+    expect(navigation(ctx.tools.entries(agent)).system).toContain(' — write')
+
+    // Declaring that `read` also takes direct calls brings its guidance back.
+    ctx.tools.applyToolPlan(agent, draft('development', [{ id: 'read', mode: 'resident', native: true }]))
     expect(await names()).toEqual([['tool:read', 'read GUIDANCE'], ['tool:write', 'write GUIDANCE']])
-    expect(ctx.tools.entries(agent).map(entry => entry.guidance)).toEqual([undefined, undefined])
+    expect(await contexts()).toEqual(['READ PROVIDERS'])
+    expect(navigation(ctx.tools.entries(agent)).system).not.toContain('GUIDANCE')
 
     // A plan that enables nothing reads no tool guidance and no SDK usage rule at all.
     ctx.tools.applyToolPlan(agent, draft('chat'))
@@ -224,7 +237,7 @@ describe('tool plan management', () => {
     expect(preview.members.map(member => [member.id, member.mode])).toEqual([['read', 'demand'], ['write', 'resident'], ['late', 'resident']])
     ctx.tools.applyToolPlan(agent, draft('', [{ id: 'late', mode: 'resident', native: false }]))
     expect(ctx.tools.selection(agent)?.members.map(member => member.name)).toEqual(['read', 'write', 'late'])
-    // A provider that declares no SDK module sits at the `hv` root.
+    // A provider that declares no SDK module sits at the `tools` root.
     ctx.tools.register(defineTool({ name: 'root', description: 'root', parameters: {}, output: {
       schema: { type: 'string' }, render: (_, value) => [{ type: 'text', text: value }],
     }, execute }))
@@ -279,7 +292,7 @@ describe('tool plan management', () => {
     const result = await ctx.tools.execute({ ...input('run_code'), arguments: { code: 'return 1', description: 'count' } })
     if (result.isError) throw new Error(JSON.stringify(result.error))
     expect(runtime.last).toMatchObject({ timeoutMs: 5_000 })
-    expect(String((runtime.last as { restricted?: { bootstrap?: string } }).restricted?.bootstrap)).toContain('globalThis.hv')
+    expect(String((runtime.last as { restricted?: { bootstrap?: string } }).restricted?.bootstrap)).toContain('globalThis.tools = tools')
     expect(await text(ctx.tools.execute({ ...input('run_code'), arguments: { code: 'return 1', description: 'x', sandbox_permissions: 'workspace-write', justification: 'wider' } })))
       .toMatch(/error: .*not available to a session on a tool plan/)
     // A runtime swapped for one without the unit after the plan was imported leaves the plan intact and refuses the program.

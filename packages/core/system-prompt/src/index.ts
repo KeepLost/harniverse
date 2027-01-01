@@ -593,25 +593,6 @@ export class SystemPrompt extends Service {
     }
   }
 
-  /**
-   * Resolve the guidance registered about one tool for a scope: the non-empty
-   * text of every section naming it, in section order. The tool registry
-   * attaches it to a member a session reaches only on demand, so the model
-   * reads it with `inspect` rather than up front.
-   * @param context - the scope whose sections participate.
-   * @param tool - the tool the guidance names.
-   * @returns the joined guidance, or `''` when no section names the tool.
-   */
-  toolGuidance(context: AssembleContext, tool: string): string {
-    const sectionByName = this.layers.merge(context.scope, layer => layer.sections)
-    const guidance: string[] = []
-    for (const section of [...sectionByName.values()].sort((a, b) => a.order - b.order)) {
-      if (section.tools?.includes(tool) !== true) continue
-      const text = (typeof section.text === 'function' ? section.text(context) : section.text).trim()
-      if (text.length > 0) guidance.push(text)
-    }
-    return guidance.join('\n\n')
-  }
 }
 
 export default SystemPrompt

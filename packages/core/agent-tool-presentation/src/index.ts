@@ -11,7 +11,7 @@
  * process. One row per composition, not one per session.
  *
  * `future` mode is the session-owned form: the row declares tool plan
- * templates (the registry projects each session's selection into the `hv`
+ * templates (the registry projects each session's selection into the `tools`
  * SDK) and offers the plan as a creation choice. Templates are declared without waiting for
  * anything; a template that enables tools refuses a session on a deployment
  * with no restricted runtime. Which tools a session may call is enforced
@@ -53,7 +53,7 @@ export interface Config {
   /**
    * The form this agent's model sees. `native` sends every visible schema,
    * `code` sends only `run_code` plus a generated SDK, `both` sends both,
-   * `future` reaches tools through the `hv` SDK under a session-owned tool
+   * `future` reaches tools through the `tools` SDK under a session-owned tool
    * plan (the deployment-wide `mode` of the tools row itself does not offer it).
    * Required rather than defaulted: the deployment default is what a preset
    * without this row already gets, so an omitted value would mean the row was
@@ -94,14 +94,14 @@ export function apply(ctx: Context, config: Config): void {
 
 /**
  * The session-owned form: templates for every agent under this scope, the
- * `hv` projection of each agent's selection, and the plan as a creation choice.
+ * `tools` projection of each agent's selection, and the plan as a creation choice.
  * @param ctx - the mounting composition's scope context (a preset's standing scope).
  */
 function presentFuture(ctx: Context): void {
   // Declared at once, whatever the deployment composes: every agent under
   // this scope is on a tool plan from its first moment, so a missing runtime
   // leaves it with no reachable tool rather than with every tool.
-  // The registry projects each planned scope into the `hv` SDK itself.
+  // The registry projects each planned scope into the `tools` SDK itself.
   ctx.tools.presentPlans(PLAN_TEMPLATES)
   // The session header reads the plan's identity from the record, so a cold
   // session shows it as truthfully as a live one.

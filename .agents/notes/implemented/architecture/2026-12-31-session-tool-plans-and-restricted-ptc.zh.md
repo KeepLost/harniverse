@@ -1,4 +1,4 @@
-# Agent Note：会话自有工具方案、`hv` SDK 与受限执行单元
+# Agent Note：会话自有工具方案、`tools` SDK 与受限执行单元
 
 Status: implemented
 
@@ -14,7 +14,7 @@ Status: implemented
 
 ## 决策
 
-**机制在注册表，策略在模板。** `ctx.tools` 新增四项可独立于任何预设使用的能力：为作用域声明工具方案模板（`presentPlans`）、每个 Agent 自有的会话选择（`initializeToolPlan`、`selection`、`toolPlan`、`applyToolPlan`）、注册身份（每次注册获得一个代；`ToolDefinition` 带可选的 `providerId`、`operationId` 与 `sdk` 元数据），以及 `hv` 导航投影（`navigation`、`entries`）。会话到达一个工具的方式是一个三值成员设置——`disabled`、`demand`（经导航后通过 SDK 到达）、`resident`（预先声明）——加上独立的 `native` 标志，后者同时接受直接调用。模板给出推荐设置；会话在导入时复制一份并拥有该副本。
+**机制在注册表，策略在模板。** `ctx.tools` 新增四项可独立于任何预设使用的能力：为作用域声明工具方案模板（`presentPlans`）、每个 Agent 自有的会话选择（`initializeToolPlan`、`selection`、`toolPlan`、`applyToolPlan`）、注册身份（每次注册获得一个代；`ToolDefinition` 带可选的 `providerId`、`operationId` 与 `sdk` 元数据），以及 `tools` 导航投影（`navigation`、`entries`）。会话到达一个工具的方式是一个三值成员设置——`disabled`、`demand`（经导航后通过 SDK 到达）、`resident`（预先声明）——加上独立的 `native` 标志，后者同时接受直接调用。模板给出推荐设置；会话在导入时复制一份并拥有该副本。
 
 **导入时复制。** `initializeToolPlan` 对恢复或分叉的会话读取最近的 `tools/plan` 事件而不重新追加，对新建会话复制一份模板；继承父方组合的子 Agent 复制父方的选择，挂载指定预设的子 Agent 从该预设的默认模板开始。编辑或删除模板不会影响已有副本，副本也不回写。模板未命名的工具初始为禁用，因此新安装的工具、新的 MCP 成员或改名后的工具都不会未经邀请进入会话。
 
@@ -22,13 +22,13 @@ Status: implemented
 
 **受限执行。** 处于方案上的会话在 `@deepseek-ai/dsh-ptc-runtime-node` 的受限执行单元中运行每个程序：每次运行在工作线程内使用一个新的 QuickJS 上下文，只暴露声明的绑定命名空间、`inspect` 与绑定错误类——没有宿主全局、模块加载器、定时器或 I/O——并受内存上限、栈上限、输出字节上限以及包含绑定与审批等待的截止时间约束。停止一次运行会终止该线程，因此忙循环、泄漏的 Promise 或未完成的调用都无法进入下一次运行；正常结束的线程被复用。没有该单元的运行时拒绝受限请求，绝不回退到通用执行；在没有该运行时的部署上，启用了工具的模板在 `agent/created` 处拒绝会话，从而否决发布。受限客户中的程序没有保留状态，也没有沙箱提权。
 
-**`hv` SDK。** `navigation` 把会话启用的工具投影为一个有序目录，并由此产生三份输出：在客户中安装 `hv.<module>.<member>` 并扩展 `inspect` 以描述模块、成员与声明关联的引导脚本；包含使用指引与进程内常驻声明的稳定系统段落；以及模块清单加上外部提供方常驻声明的运行时上下文，标记为 `interpolate: false`，使 MCP 的描述或来源永不获得系统指令地位。`inspect` 只读取描述；知道路径即可调用。会话无法到达的关联目标被丢弃，成员仍可单独使用。扁平的 `tools.<name>` 绑定作为等价别名保留。
+**`tools` SDK。** `navigation` 把会话启用的工具投影为一个有序目录，并由此产生三份输出：在客户中安装 `tools.<module>.<member>` 并扩展 `inspect` 以描述模块、成员与声明关联的引导脚本；包含使用指引与进程内常驻声明的稳定系统段落；以及模块清单加上外部提供方常驻声明的运行时上下文，标记为 `interpolate: false`，使 MCP 的描述或来源永不获得系统指令地位。`inspect` 只读取描述；知道路径即可调用。会话无法到达的关联目标被丢弃，成员仍可单独使用。客户中的引导脚本用模块树替换运行时安装的按名字扁平 `tools` 绑定表；根模块由 `hv` 改名、扁平别名被移除，见 [SDK 根与 guide](2027-01-01-sdk-root-tools-and-guides.md)。
 
 **JSON Schema 的展示投影。** `jsonSchemaToTs` 对受限子集的渲染与此前完全一致，现在也渲染子集之外含义明确的构造——类型数组、`anyOf`、标准注解，以及在三种已知方言下的 `$schema`/`$id`/`$comment`/`$defs` 声明——而引用、`allOf`、外来关键字、与类型矛盾的字面量、或与 `type` 并列的联合，变成带位置的 `unknown /* see original schema <pointer> */`，不影响的同级属性保持完整。注册输出 schema 的校验不变；这只是展示。
 
 **控制请求。** 重构对话的工具无法在请求它的程序内部运行。在处于方案上的会话中，从程序里调用 `context_compact` 会校验参数、为每次调用排入一个请求，并答复该请求将在下一次模型请求之前运行；`agent/request` 监听器在该边界清空队列，并为每个请求注入一条持久报告，失败也包含在内。在工具方案之外，嵌套调用保持拒绝，直接调用仍像以前一样立即运行。方案禁用了 `todo_write` 的会话永远不会因未完成的清单而自动续跑。
 
-**预设。** `preset.yml` 可以命名 `extends`；基础预设的文件被挂载，扩展预设自己的每一条完整行替换同 id 的基础行，或插入到基础行之后。`future` 预设扩展 `standard`，并以 `future` 模式加入 `tool-presentation` 行；该行声明模板（默认 `development`，另有 `investigation`、`cordis`、`native`、`chat`）、安装投影、维护 `toolPlan` 会话投影（从 `tools/plan` 记录读取的模板与已提交修订号），并把方案作为创建选项 `toolPlan` 提供。模板是本包的 `./plans` 数据入口（`PLAN_TEMPLATES`），而不是插件入口上的值，因为 Headless 组合通过 `--tool-plan` 提供同一组模板而不挂载该行；运行器为这一个 Agent 的作用域声明模板并复制指定的那份，且拒绝该参数与 `--session-id` 同时出现。每个出厂工具用 `sdk.module` 声明自己的 SDK 模块（`defineTool` 透传该选项）；未声明的工具位于 `hv` 根下，不再有按名字查的默认表。`standard`、`code`、`cordis`、`minimal`、`orchestrator` 与 `acp` 继续为已经运行在其上的会话挂载。
+**预设。** `preset.yml` 可以命名 `extends`；基础预设的文件被挂载，扩展预设自己的每一条完整行替换同 id 的基础行，或插入到基础行之后。`future` 预设扩展 `standard`，并以 `future` 模式加入 `tool-presentation` 行；该行声明出厂模板（`development`）、安装投影、维护 `toolPlan` 会话投影（从 `tools/plan` 记录读取的模板与已提交修订号），并把方案作为创建选项 `toolPlan` 提供。模板是本包的 `./plans` 数据入口（`PLAN_TEMPLATES`），而不是插件入口上的值，因为 Headless 组合通过 `--tool-plan` 提供同一份模板而不挂载该行；运行器为这一个 Agent 的作用域声明模板并复制指定的那份，且拒绝该参数与 `--session-id` 同时出现。每个出厂工具用 `sdk.module` 声明自己的 SDK 模块（`defineTool` 透传该选项）；未声明的工具位于 `tools` 根下，不再有按名字查的默认表。`standard`、`code`、`cordis`、`minimal`、`orchestrator` 与 `acp` 继续为已经运行在其上的会话挂载。
 
 **经线路的管理。** `toolPlan` 把选择未点名的已注册工具列为 `disabled`，因此该视图正是这类工具变得可见、可被启用的地方。`tools.plan` 承载读取或预览，`tools.applyPlan` 承载提交；注册表的冲突是 `tools-plan-conflict`，宿主没有活 Agent 的会话是 `session-not-found`，`dsh-client-ui-agent-preset` 的 Web 编辑器把它显示为冷会话暂时不能更改方案的原因。更改 id 就是序列化后的草稿，因此对同一更改的重试提交会被识别，且同一 id 从不指向其他内容。
 
@@ -58,6 +58,6 @@ Status: implemented
 
 `tools/plan` 会话事件是新增且只增的：`SESSION_FORMAT_VERSION` 保持 `0`，该事件只记日志（`deriveMessages()` 忽略它），不认识它的读取者在既有 `ignorable` 策略下跳过它，没有任何既有事件改变形状。模型所见仍可重建，因为注册表执行的正是该事件记录的选择。持久化目录列出了该事件；会话契约摘要基线记录了这次新增。
 
-`future` 预设是可选的：没有任何默认被切换。Web 方案编辑器、Headless 方案选择以及 16,000 轮长会话作业（121 MB 日志，即事故形态，在独立 runner 上沿用同一 3 秒发送预算）已交付；验收矩阵中逐包拆分工具注册与会话行为以及 HMR 残留检查的条目没有交付。它们仍是把新会话切换到 `future`、以及日后移除 `standard`、`code` 与 `cordis` 的破坏性变更的前提条件。除 `chat` 外的每个模板都要求 `future` 会话具备 `@deepseek-ai/dsh-ptc-runtime-node`。外部 MCP 工具在方案上只能通过 SDK 到达；提供方未声明 SDK 模块的成员位于 `hv` 根下。
+`future` 预设是可选的：没有任何默认被切换。Web 方案编辑器、Headless 方案选择以及 16,000 轮长会话作业（121 MB 日志，即事故形态，在独立 runner 上沿用同一 3 秒发送预算）已交付；验收矩阵中逐包拆分工具注册与会话行为以及 HMR 残留检查的条目没有交付。它们仍是把新会话切换到 `future`、以及日后移除 `standard`、`code` 与 `cordis` 的破坏性变更的前提条件。除 `chat` 外的每个模板都要求 `future` 会话具备 `@deepseek-ai/dsh-ptc-runtime-node`。外部 MCP 工具在方案上只能通过 SDK 到达；提供方未声明 SDK 模块的成员位于 `tools` 根下。
 
 验证：`core/tools` 覆盖审批前的失败关闭路径、伪造的嵌套调用、复制后的模板不受后续编辑影响、重新绑定与方案更改后的过期审批、不发布的预览、幂等提交、修订与目录冲突、分叉恢复，以及导航投影的顺序、常驻划分与外部来源。`agent-tool-presentation` 通过 Loader 启动真实组合，`future` 预设与旧预设并存：默认方案、声明的选项、零工具的 chat 方案、无运行时时拒绝创建，以及旧预设不受影响。`ptc-runtime-node` 运行真实 QuickJS 客户，覆盖隔离、引导导航、状态重置、内存释放、包含审批等待与忙循环的截止时间、中止后无迟到派发，以及并发 worker 的销毁。`mcp-client` 覆盖真实 stdio 服务器上的 draft-07 `$schema` 契约、无碰撞别名、过期定义与提供方身份；`agent-presets` 覆盖带嵌套覆盖的 `extends`、基础文件编辑后的代刷新与断裂的链；`tool-compaction` 覆盖排队的控制请求及其报告；`jobs` 覆盖跨注册表生命周期的过期与越权引用。

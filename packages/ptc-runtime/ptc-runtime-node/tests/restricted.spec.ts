@@ -26,13 +26,13 @@ describe('restricted programs', () => {
   it('installs navigation inside the guest and drops all state and grants at the end of each run', async () => {
     const { run } = await setup()
     const bootstrap = `(() => {
-      const print = inspect, api = tools; delete globalThis.tools;
-      globalThis.hv = {jobs: {get: a => api['jobs.get'](a)}};
-      globalThis.inspect = x => print(x === hv ? 'jobs' : x);
+      const print = inspect, api = tools;
+      globalThis.tools = {jobs: {get: a => api['jobs.get'](a)}};
+      globalThis.inspect = x => print(x === tools ? 'jobs' : x);
     })()`
     const args: unknown[] = []
     const stateOwner = {}
-    expect(await run('inspect(hv); const j = await hv.jobs.get({id: 7}); return [typeof tools,j]', {
+    expect(await run('inspect(tools); const j = await tools.jobs.get({id: 7}); return [typeof tools[\'jobs.get\'], j]', {
       'jobs.get': async (a) => { args.push(a); return { status: 'done' } },
     }, { restricted: { bootstrap }, stateOwner })).toEqual({
       output: [{ type: 'text', text: 'jobs\n' }], value: ['undefined', { status: 'done' }],

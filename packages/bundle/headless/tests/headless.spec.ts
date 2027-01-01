@@ -574,37 +574,38 @@ describe('headless tool plan', () => {
       before: (_session, agent) => { planned = agent },
       afterPrompt(session, message) { appendTurn(session, 1, message, 'planned', true) },
     }, { mount: mountTools })
-    const result = await test.run({ json: true, toolPlan: 'chat' })
+    const result = await test.run({ json: true, toolPlan: 'development' })
     expect(result.code, result.err).toBe(0)
     const rows = result.out.trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
     expect(rows[0]).toMatchObject({ type: 'session', resumed: false })
-    expect(rows[1]).toMatchObject({
-      type: 'toolPlan', sessionId: rows[0]?.['sessionId'], template: 'chat', revision: 1, members: [],
-    })
+    const reported = rows[1] as { type: string; sessionId: string; template: string; revision: number; members: unknown[] }
+    expect(reported).toMatchObject({ type: 'toolPlan', sessionId: rows[0]?.['sessionId'], template: 'development', revision: 1 })
+    expect(reported.members.length).toBeGreaterThan(0)
     expect(planned?.session.events.some(event => event.type === 'tools/plan')).toBe(true)
-    expect(test.ctx.tools.selection(planned!)).toEqual({ revision: 1, template: 'chat', members: [] })
+    expect(test.ctx.tools.selection(planned!)).toMatchObject({ revision: 1, template: 'development' })
+    expect((test.ctx.tools.selection(planned!)?.members.length) ?? 0).toBe(reported.members.length)
     expect(test.ctx.tools.plans(planned)).toEqual(PLAN_TEMPLATES)
     await test.ctx.fiber.dispose()
   })
 
-  it('--tool-plan investigation reports the template members, each unavailable until the composition registers it', async () => {
+  it('--tool-plan reports the template members, each unavailable until the composition registers it', async () => {
     const test = await bench({
       scoped: true,
       afterPrompt(session, message) { appendTurn(session, 1, message, 'planned', true) },
     }, { mount: mountTools })
-    const result = await test.run({ json: true, progress: true, toolPlan: 'investigation' })
+    const result = await test.run({ json: true, progress: true, toolPlan: 'development' })
     expect(result.code, result.err).toBe(0)
     const row = result.out.trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)[1]
-    expect(row).toMatchObject({ type: 'toolPlan', template: 'investigation' })
+    expect(row).toMatchObject({ type: 'toolPlan', template: 'development' })
     const members = row?.['members'] as { id: string; mode: string; available: boolean }[]
     expect(members.length).toBeGreaterThan(0)
     expect(members.every(member => ! member.available)).toBe(true)
-    expect(result.err).toContain('plan investigation)')
+    expect(result.err).toContain('plan development)')
     expect(result.err).toContain(`of ${members.length} tools enabled`)
     await test.ctx.fiber.dispose()
   })
 
-  it('restores the recorded plan of a resumed session without a flag, and lists its members', async () => {
+  it('restores the recorded plan of a resumed session without a flag, even one copied from a template no longer shipped', async () => {
     let resumed: Agent | undefined
     const test = await bench({
       scoped: true,
@@ -625,7 +626,7 @@ describe('headless tool plan', () => {
 
   it('refuses --tool-plan on a resumed session before touching it', async () => {
     const test = await bench({ afterPrompt: () => { throw new Error('unexpected prompt') } }, { mount: mountTools })
-    const result = await test.run({ sessionId: 'session-known', toolPlan: 'chat', json: true })
+    const result = await test.run({ sessionId: 'session-known', toolPlan: 'development', json: true })
     expect(result.code).toBe(1)
     expect(JSON.parse(result.out)).toEqual({
       type: 'error', code: 'INVALID_TOOL_PLAN', message: '--tool-plan starts a new session on a plan; a resumed session keeps the plan it records',
@@ -636,7 +637,7 @@ describe('headless tool plan', () => {
 
   it('reports a composition that offers no tool registry instead of starting a planless run', async () => {
     const test = await bench({ afterPrompt: () => { throw new Error('unexpected prompt') } })
-    const result = await test.run({ toolPlan: 'chat' })
+    const result = await test.run({ toolPlan: 'development' })
     expect(result.code).toBe(1)
     expect(result.err).toContain('--tool-plan needs a composition that mounts the tool registry')
     await test.ctx.fiber.dispose()

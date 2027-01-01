@@ -20,7 +20,7 @@ export type AgentPresetSettingsKey =
   | 'presetAcpName' | 'presetAcpDescription'
   | 'acpAgentChoice' | 'acpAgentClaude' | 'acpAgentCodex' | 'acpAgentGemini' | 'acpAgentAntigravity'
   | 'presetFutureName' | 'presetFutureDescription'
-  | 'toolPlanChoice' | 'toolPlanDevelopment' | 'toolPlanInvestigation' | 'toolPlanCordis' | 'toolPlanNative' | 'toolPlanChat'
+  | 'toolPlanChoice' | 'toolPlanDevelopment'
   | 'toolPlanNeedsRuntime'
   | 'choiceTitlePrefix' | 'choiceBack' | 'choiceRecheck' | 'choiceUnavailablePrefix' | 'defaultNeedsChoice'
   | 'planTitle' | 'planIntro' | 'planHeaderHint' | 'planRevision' | 'planRunning' | 'planChanges' | 'planHeaderChanges' | 'planHeaderSame'
@@ -98,15 +98,11 @@ export const en: Record<AgentPresetSettingsKey, string> = {
     + 'A new session asks which agent to connect: Claude Code, Codex, Gemini CLI, or Antigravity.',
   presetFutureName: 'Future mode',
   presetFutureDescription:
-    'Standard mode with tools reached through a small SDK: the session starts on a tool plan (development, read-only '
-    + 'investigation, classic direct calls, or pure conversation) and every program runs in a restricted guest.',
+    'Standard mode with tools reached through a small SDK: the session starts on the Development tool plan, which you can '
+    + 'change member by member, and every program runs in a restricted guest.',
   acpAgentChoice: 'External agent',
   toolPlanChoice: 'Tool plan',
   toolPlanDevelopment: 'Development',
-  toolPlanInvestigation: 'Read-only investigation',
-  toolPlanCordis: 'Development with Cordis',
-  toolPlanNative: 'Classic direct calls',
-  toolPlanChat: 'Pure conversation',
   toolPlanNeedsRuntime: 'Needs a PTC runtime with a restricted evaluation unit; this host composes none.',
   acpAgentClaude:
     'Started through npx, which downloads the adapter at first start; signs in when the first prompt is refused, '
@@ -157,10 +153,6 @@ export const en: Record<AgentPresetSettingsKey, string> = {
 export function toolPlanLabel(id: string, t: (key: AgentPresetSettingsKey) => string): string {
   switch (id) {
     case 'development': return t('toolPlanDevelopment')
-    case 'investigation': return t('toolPlanInvestigation')
-    case 'cordis': return t('toolPlanCordis')
-    case 'native': return t('toolPlanNative')
-    case 'chat': return t('toolPlanChat')
     default: return id
   }
 }
@@ -225,14 +217,10 @@ export const zh: Record<AgentPresetSettingsKey, string> = {
   presetAcpDescription: '由外部 ACP agent 担任主 agent，Harniverse 只作为前端。新建会话时选择要连接的 agent：Claude Code、Codex、Gemini CLI 或 Antigravity。',
   toolPlanChoice: '工具方案',
   toolPlanDevelopment: '开发',
-  toolPlanInvestigation: '只读调查',
-  toolPlanCordis: '开发与 Cordis',
-  toolPlanNative: '经典直调',
-  toolPlanChat: '纯对话',
   toolPlanNeedsRuntime: '需要带受限执行单元的 PTC 运行时；本机未组合。',
   presetFutureName: '未来模式',
   presetFutureDescription:
-    '标准模式的 agent，工具通过一个小型 SDK 到达：会话启动时选择工具方案（开发、只读调查、经典直调或纯对话），每个程序都在受限客户中运行。',
+    '标准模式的 agent，工具通过一个小型 SDK 到达：会话从“开发”工具方案启动，可逐个成员调整，每个程序都在受限客户中运行。',
   acpAgentChoice: '外部 Agent',
   acpAgentClaude: '通过 npx 启动，首次启动时下载适配器；首个请求被拒绝时按提示登录，可用 Claude 订阅或 Anthropic API key。',
   acpAgentCodex: '通过 npx 启动，首次启动时下载适配器；用 ChatGPT 账号或 OpenAI API key 登录。',
@@ -329,10 +317,6 @@ const BUILT_IN_CHOICES: Readonly<Record<string, ChoiceLocale>> = {
     title: 'toolPlanChoice',
     labels: {
       development: 'toolPlanDevelopment',
-      investigation: 'toolPlanInvestigation',
-      cordis: 'toolPlanCordis',
-      native: 'toolPlanNative',
-      chat: 'toolPlanChat',
     },
     values: {},
     unavailable: 'toolPlanNeedsRuntime',

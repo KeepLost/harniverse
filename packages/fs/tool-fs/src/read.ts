@@ -105,7 +105,13 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps): void {
 
   ctx.tools.register(defineTool({
     name: 'read',
-    sdk: { module: 'files' },
+    sdk: {
+      module: 'files',
+      guide: 'Returns `{ path, offset, lines: [{ number, text, complete? }], totalLines?, next? }`. '
+        + 'Use it for every file read, never shell text commands such as cat, sed -n, head, or tail: every line carries its number. '
+        + 'When `next` is present the file continues there: pass `offset: next.offset, line_byte_offset: next.lineByteOffset` unchanged. '
+        + `A line with \`complete: false\` was cut at ${caps.maxLineLength} characters and continues the same way.`,
+    },
     description: 'Read a text file and return line-numbered content. Files decode as UTF-8 by default; legacy encodings are detected from the machine locale, or name one with encoding.',
     parameters: {
       file_path: { type: 'string', required: true, description: 'Path to read, resolved by the filesystem backend.' },

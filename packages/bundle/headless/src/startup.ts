@@ -129,7 +129,7 @@ Examples:
   dsh --profile headless --json - < task.md
   dsh --profile headless --session-id <id> "continue the review"
   dsh --profile headless --model <provider>/<model> --permission read-only --timeout 10m "audit the diff"
-  dsh --profile headless --tool-plan investigation "trace the failing request"   start on a shipped tool plan
+  dsh --profile headless --tool-plan development "trace the failing request"    start on a shipped tool plan
   dsh --profile headless sessions             list the sessions --session-id can resume
   dsh --profile headless models               list the models --model accepts
 `)

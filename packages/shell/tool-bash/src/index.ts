@@ -206,6 +206,38 @@ function bashDescription(
 }
 
 /**
+ * How a program uses the shell tool: the results it branches on and the
+ * mistakes to avoid, for the SDK declaration of a session that reaches the
+ * tool through programs only.
+ * @param shellName - the platform shell the executor runs.
+ * @param backgroundEnabled - whether `run_in_background` is offered.
+ * @param escalationModes - the sandbox modes a denied command may be retried in.
+ * @param limits - the foreground timeout bounds, when the executor declares them.
+ * @param promoteOnTimeout - whether an explicitly timed-out command continues as a job.
+ * @returns the guide shown beside the declaration.
+ */
+function bashGuide(
+  shellName: string,
+  backgroundEnabled: boolean,
+  escalationModes: readonly SandboxMode[],
+  limits: ShellTimeoutLimits | undefined,
+  promoteOnTimeout: boolean,
+): string {
+  return `Runs one \`${shellName} -c\` command and returns \`{ kind: 'foreground', exitCode, timedOut, stdout: { text, truncated, spillPath? }, stderr }\`: `
+    + 'check `exitCode` before building on a result. Each call is a fresh shell, so pass `workdir` instead of `cd`. '
+    + 'Long output keeps its tail; `truncated` names the spill file with the rest. '
+    + (backgroundEnabled ? '`run_in_background: true` returns `{ kind: \'background\', jobId }` at once: collect that job with `job_output` before the final answer. ' : '')
+    + (limits !== undefined
+      ? `Without \`timeoutMs\` a command is killed at ${limits.defaultMs} ms and reports \`timedOut: true\`; `
+        + (promoteOnTimeout
+          ? 'with an explicit `timeoutMs` an expired command keeps running and the result is `{ kind: \'timeout-background\', jobId }`. '
+          : 'with an explicit `timeoutMs` the limit is raised and an expired command is killed the same way. ')
+      : '')
+    + 'Send only the fields that change this call'
+    + (escalationModes.length > 0 ? '; a call made from a program cannot escalate, so omit `sandbox_permissions` and `justification`.' : '.')
+}
+
+/**
  * Present foreground calls as terminals and background starts as generic cards.
  * The command remains the title on both paths; foreground cwd is passed through
  * for the bridge to resolve, while background descriptions remain card content.
@@ -382,7 +414,11 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'bash',
-    sdk: { module: 'shell' },
+    sdk: {
+      module: 'shell',
+      overview: 'Shell commands and the background jobs they start',
+      guide: bashGuide(defaultShellName(), backgroundEnabled, escalationModes, timeoutLimits, promoteOnTimeout),
+    },
     description: bashDescription(backgroundEnabled, escalationModes, timeoutLimits, promoteOnTimeout),
     parameters: {
       command: { type: 'string', required: true, description: 'The bash command to execute.' },

@@ -508,9 +508,9 @@ type ObjectJsonSchema = JsonSchemaNode & { type: 'object' }
 
 完整的展示字段文档见 [`packages/core/tools/src/presentation.ts`](../../packages/core/tools/src/presentation.ts)。`bash` schema 与执行器见 [shell.md](shell.md)；通用后台控制见 [jobs.md](jobs.md)。
 
-## 会话工具方案与 `hv` SDK
+## 会话工具方案与 `tools` SDK
 
-组合声明模板（`presentPlans`）；会话把一份模板复制为自己的选择，注册表在每个入口执行该选择。成员设置决定一个会话如何到达一个工具；`native` 标志额外接受直接调用。`navigation` 把启用的工具从一个有序目录投影为 `hv` SDK。见[工具方案 Agent Note](../../.agents/notes/implemented/architecture/2026-12-31-session-tool-plans-and-restricted-ptc.md)。
+组合声明模板（`presentPlans`）；会话把一份模板复制为自己的选择，注册表在每个入口执行该选择。成员设置决定一个会话如何到达一个工具；`native` 标志额外接受直接调用。`navigation` 把启用的工具从一个有序目录投影为 `tools` SDK。声明旁边的文本：程序到达的成员用提供方的 `sdk.guide`，也接受直接调用的成员用 description；未声明 guide 的工具保留 description。插件注册的 `tool:*` 段落是为直接调用写的，方案会话只在点名的工具为 native 时保留它。见[工具方案 Agent Note](../../.agents/notes/implemented/architecture/2026-12-31-session-tool-plans-and-restricted-ptc.md)。
 
 ```ts type-equiv
 /** A reusable selection a composition offers; a session copies one at import and edits its own copy. */
@@ -606,18 +606,25 @@ interface NavigationEntry {
   readonly module: string
   /** Whether the full declaration is provided up front. */
   readonly resident: boolean
-  /** The prompt guidance registered about this tool, carried for a member reached only on demand. */
-  readonly guidance?: string
+  /** Whether the model may also call the tool directly; a direct call reads the description, not the guide. */
+  readonly native: boolean
 }
 ```
 
 ```ts type-equiv
 /** Provider-declared SDK metadata: where a tool lives, what it is for, and what it leads to. */
 interface ToolNavigation {
-  /** Dotted module path under `hv`; omitted uses the session's default for the tool, empty places the member at the root. */
+  /** Dotted module path under `tools`; omitted uses the session's default for the tool, empty places the member at the root. */
   readonly module?: string
   /** One sentence on what the module is for; the first member to declare it wins. */
   readonly overview?: string
+  /**
+   * How a program uses the tool: what it returns and the mistakes to avoid, a
+   * few sentences written for a caller that has the declaration beside it.
+   * Shown instead of the description wherever the model reaches the tool
+   * through the SDK only; omitted keeps the description.
+   */
+  readonly guide?: string
   readonly relations?: readonly ToolNavigationRelation[]
 }
 ```
@@ -736,7 +743,7 @@ presentAs(mode: ToolPresentationMode): () => void
 
 /**
  * Offer tool plan templates to every agent composed under the calling scope
- * and project planned scopes into the `hv` SDK: the `tools:sdk` section and
+ * and project planned scopes into the `tools` SDK: the `tools:sdk` section and
  * the `tools:sdk-navigation` runtime context render per scope. A session
  * copies a template at import and thereafter runs on its own selection;
  * until a selection exists, no tool of a planned scope is reachable. One
@@ -756,7 +763,8 @@ plans(scope?: ScopeKey): readonly ToolPlanTemplate[] | undefined
 
 /**
  * The enabled, registered tools of one planned agent as the SDK presents
- * them, in selection order.
+ * them, in selection order. A member the SDK alone reaches shows its guide;
+ * one the model may also call directly shows its description.
  * @param agent - the agent whose selection to project.
  * @returns one entry per enabled registered member; empty without a plan.
  */

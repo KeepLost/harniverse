@@ -96,7 +96,7 @@ async function harness(withTools = true) {
 describe('tools.plan', () => {
   it('answers the committed plan with every registered tool, and null for a session without one', async () => {
     const { api, plan } = await harness()
-    const planned = await plan('planned', 'investigation')
+    const planned = await plan('planned', 'development')
     const bare = await plan('bare')
     const response = await api.tools.plan(request({ sessionId: planned.session.id }))
     expect(response.result).toMatchObject({
@@ -104,7 +104,7 @@ describe('tools.plan', () => {
       value: {
         sessionId: planned.session.id,
         plan: {
-          revision: 1, template: 'investigation', templates: ['development', 'investigation', 'cordis', 'native', 'chat'],
+          revision: 1, template: 'development', templates: ['development'],
           headerChanged: false, running: false,
         },
       },
@@ -120,11 +120,12 @@ describe('tools.plan', () => {
 
   it('previews a draft one revision ahead without recording it, and refuses a draft naming no template', async () => {
     const { api, plan, draft, ctx } = await harness()
-    const agent = await plan('preview', 'chat')
-    const proposed = draft(agent, [{ id: 'read', mode: 'demand', native: false }])
+    const agent = await plan('preview', 'development')
+    // `read` is the harness's only tool: disabling it drops the transport from the request header.
+    const proposed = draft(agent, [{ id: 'read', mode: 'disabled', native: false }])
     const response = await api.tools.plan(request({ sessionId: agent.session.id, draft: proposed }))
-    expect(response.result).toMatchObject({ ok: true, value: { plan: { revision: 2, template: 'chat', headerChanged: true } } })
-    expect(ctx.tools.selection(agent)).toMatchObject({ revision: 1, members: [] })
+    expect(response.result).toMatchObject({ ok: true, value: { plan: { revision: 2, template: 'development', headerChanged: true } } })
+    expect(ctx.tools.selection(agent)).toMatchObject({ revision: 1, template: 'development' })
     const unknown = await api.tools.plan(request({ sessionId: agent.session.id, draft: { ...proposed, template: 'nowhere' } }))
     expect(unknown.result.ok).toBe(false)
     expect(unknown.result).toMatchObject({ ok: false, error: { code: 'tools-plan-invalid' } })

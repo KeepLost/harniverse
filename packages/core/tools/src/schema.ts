@@ -502,8 +502,9 @@ export interface DefineToolOptions<S extends ParameterSchemaSpec, O extends Valu
   /** Optional positive cooperative timeout budget in milliseconds. */
   readonly timeoutMs?: number
   /**
-   * Where the tool lives in the `hv` SDK and what it leads to; a tool that
-   * declares none sits at the root. Never model-visible as a schema field.
+   * Where the tool lives in the `tools` SDK, how a program uses it, and what
+   * it leads to; a tool that declares none sits at the root. Never
+   * model-visible as a schema field.
    */
   readonly sdk?: ToolNavigation
   /**

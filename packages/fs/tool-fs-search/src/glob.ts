@@ -396,7 +396,13 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
     : `a larger result returns the first ${caps.maxResults} paths of the listing`
   const tool = defineTool({
     name: 'glob',
-    sdk: { module: 'files' },
+    sdk: {
+      module: 'files',
+      guide: 'Returns `{ root, paths, incomplete? }`: matching file paths only, never directories. '
+        + 'Use it for every file lookup, never shell `find` or `ls`. '
+        + 'A pattern without `/` matches basenames at any depth, so `*.js` searches the whole tree. '
+        + '`incomplete` means the time budget cut the search: the paths found so far, never proof that a file is absent.',
+    },
     description: 'Find files whose paths match a glob pattern. Returns matching file paths — never directories — '
       + 'including hidden files, and skipping files the project ignores (.gitignore, .ignore) unless respectIgnore is false (VCS metadata directories are always excluded). '
       + `Up to ${caps.maxResults} paths come back in an unspecified order unless sort is set; ${overCapDescription}, `

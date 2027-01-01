@@ -103,7 +103,8 @@ describe('the future presentation', () => {
     const agent = await agentOn(ctx, 'sess-default')
     const choice = (await ctx.agentPresets.choices('future')).find(candidate => candidate.id === 'toolPlan')
     expect(choice?.default).toBe('development')
-    expect(choice?.values.map(value => value.id)).toEqual(['development', 'investigation', 'cordis', 'native', 'chat'])
+    // Development is the only shipped template; a session changes its own copy instead of picking another.
+    expect(choice?.values.map(value => value.id)).toEqual(['development'])
     // `read` and `write` are resident members of the template; `later` is a
     // tool the template never named, so the session did not inherit it.
     expect(ctx.tools.selection(agent)).toMatchObject({ revision: 1, template: 'development' })
@@ -124,16 +125,11 @@ describe('the future presentation', () => {
     expect(ctx.sessionProjections.snapshot(agent.session).values.toolPlan).toEqual({ template: 'development', revision: 2 })
     const assembly = await ctx.systemPrompt.assemble({ scope: agent })
     expect(assembly.tools.map(tool => tool.name)).toEqual([RUN_CODE_NAME])
-    expect(assembly.sections.find(section => section.name === 'tools:sdk')?.text).toContain('`hv.files.read(')
-    expect(assembly.contexts.find(context => context.name === 'tools:sdk-navigation')?.text).toContain('- hv.files')
+    expect(assembly.sections.find(section => section.name === 'tools:sdk')?.text).toContain('`tools.files.read(')
+    expect(assembly.contexts.find(context => context.name === 'tools:sdk-navigation')?.text).toContain('- tools.files')
     expect(await call(ctx, agent, 'later')).toMatch(/^error:Error: unknown tool "later"/)
     // The plan reaches `read` through the SDK only: a direct call names the route.
     expect(await call(ctx, agent, 'read')).toMatch(/^error:.*inside a `run_code` program/)
-
-    const chat = await agentOn(ctx, 'sess-chat', { toolPlan: 'chat' })
-    expect(names(ctx, chat)).toEqual([])
-    expect((await ctx.systemPrompt.assemble({ scope: chat })).tools).toEqual([])
-    expect(await call(ctx, chat, RUN_CODE_NAME)).toMatch(/^error:/)
   })
 
   it('leaves a legacy preset beside it untouched and fails loud without a runtime', async () => {
@@ -152,9 +148,8 @@ describe('the future presentation', () => {
     // from the start; a template that enables tools then refuses the session.
     await expect(agentOn(bare, 'sess-bare')).rejects.toThrow(/restricted evaluation unit/)
     expect(bare.agents.get(SessionId('sess-bare'))).toBeUndefined()
-    const chat = await agentOn(bare, 'sess-chat-bare', { toolPlan: 'chat' })
-    expect(names(bare, chat)).toEqual([])
+    // The one shipped template enables tools, so it is offered as unavailable there.
     expect(JSON.stringify((await bare.agentPresets.choices('future')).find(candidate => candidate.id === 'toolPlan')?.values.map(value => [value.id, value.available])))
-      .toBe(JSON.stringify([['development', false], ['investigation', false], ['cordis', false], ['native', false], ['chat', true]]))
+      .toBe(JSON.stringify([['development', false]]))
   })
 })

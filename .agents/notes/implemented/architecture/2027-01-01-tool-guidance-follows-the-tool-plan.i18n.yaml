@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2027-01-01-tool-guidance-follows-the-tool-plan.md
-2027-01-01-tool-guidance-follows-the-tool-plan.md: d451d738f2e6f87a5323d4b2f086271cca5ca3f1
-2027-01-01-tool-guidance-follows-the-tool-plan.zh.md: 2e4850d62454d36ef8659372c60a0fb354d7f9ef
+2027-01-01-tool-guidance-follows-the-tool-plan.md: 7b39bab31bc8aae583f8be467b19147c91567e1e
+2027-01-01-tool-guidance-follows-the-tool-plan.zh.md: 92a0421d4cfc49c97a335b156b04d235642387f9

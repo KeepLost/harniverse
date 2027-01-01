@@ -181,17 +181,6 @@ variable(name: string, provider: (context: AssembleContext) => string | undefine
  * @returns the post-waterfall assembly with any complete prompt enforced.
  */
 async assemble(context: AssembleContext = {}): Promise<PromptAssembly>
-
-/**
- * Resolve the guidance registered about one tool for a scope: the non-empty
- * text of every section naming it, in section order. The tool registry
- * attaches it to a member a session reaches only on demand, so the model
- * reads it with `inspect` rather than up front.
- * @param context - the scope whose sections participate.
- * @param tool - the tool the guidance names.
- * @returns the joined guidance, or `''` when no section names the tool.
- */
-toolGuidance(context: AssembleContext, tool: string): string
 ```
 
 Source: [`packages/core/system-prompt/src/index.ts:386`](../../packages/core/system-prompt/src/index.ts)

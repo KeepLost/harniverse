@@ -399,7 +399,7 @@ export interface Config {
   /**
    * The form this agent's model sees. `native` sends every visible schema,
    * `code` sends only `run_code` plus a generated SDK, `both` sends both,
-   * `future` reaches tools through the `hv` SDK under a session-owned tool
+   * `future` reaches tools through the `tools` SDK under a session-owned tool
    * plan (the deployment-wide `mode` of the tools row itself does not offer it).
    * Required rather than defaulted: the deployment default is what a preset
    * without this row already gets, so an omitted value would mean the row was

@@ -380,7 +380,12 @@ function registerPersistentBash(ctx: Context, config: ResolvedConfig): void {
 
   ctx.tools.register(defineTool({
     name: 'bash',
-    sdk: { module: 'shell' },
+    sdk: {
+      module: 'shell',
+      guide: `Runs one command in the session's persistent ${SHELL_NAME} shell and returns its output as text, ending with \`[exit code: N]\` for a non-zero exit: `
+        + 'check that marker before building on a result. State (cwd, variables) persists between calls, unlike the plain bash tool. '
+        + 'Long output is cut to its tail and says so. Send only the fields that change this call.',
+    },
     description: config.description,
     parameters: {
       command: {

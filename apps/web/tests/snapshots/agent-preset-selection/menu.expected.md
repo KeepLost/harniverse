@@ -1,5 +1,5 @@
 - menu:
-  - 'menuitem "Future mode Standard mode with tools reached through a small SDK: the session starts on a tool plan (development, read-only investigation, classic direct calls, or pure conversation) and every program runs in a restricted guest."'
+  - 'menuitem "Future mode Standard mode with tools reached through a small SDK: the session starts on the Development tool plan, which you can change member by member, and every program runs in a restricted guest."'
   - menuitem "Standard mode Full coding agent with file editing, shell, file and web search, skills, planning, goals, subagents, and workflows.":
     - text: Standard mode Full coding agent with file editing, shell, file and web search, skills, planning, goals, subagents, and workflows.
     - img

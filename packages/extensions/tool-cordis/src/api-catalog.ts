@@ -4421,12 +4421,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'context', description: 'the optional scope and plugin-defined assembly fields.' }],
         returns: 'the post-waterfall assembly with any complete prompt enforced.',
       },
-      {
-        signature: 'toolGuidance(context: AssembleContext, tool: string): string',
-        description: 'Resolve the guidance registered about one tool for a scope: the non-empty text of every section naming it, in section order. The tool registry attaches it to a member a session reaches only on demand, so the model reads it with `inspect` rather than up front.',
-        parameters: [{ name: 'context', description: 'the scope whose sections participate.' }, { name: 'tool', description: 'the tool the guidance names.' }],
-        returns: 'the joined guidance, or `\'\'` when no section names the tool.',
-      },
     ],
   },
   {
@@ -4693,7 +4687,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'presentPlans(templates: readonly ToolPlanTemplate[]): () => void',
-        description: 'Offer tool plan templates to every agent composed under the calling scope and project planned scopes into the `hv` SDK: the `tools:sdk` section and the `tools:sdk-navigation` runtime context render per scope. A session copies a template at import and thereafter runs on its own selection; until a selection exists, no tool of a planned scope is reachable. One declaration per scope; the nearest one on a scope chain wins.',
+        description: 'Offer tool plan templates to every agent composed under the calling scope and project planned scopes into the `tools` SDK: the `tools:sdk` section and the `tools:sdk-navigation` runtime context render per scope. A session copies a template at import and thereafter runs on its own selection; until a selection exists, no tool of a planned scope is reachable. One declaration per scope; the nearest one on a scope chain wins.',
         parameters: [{ name: 'templates', description: 'the templates to offer, copied at declaration.' }],
         returns: 'the disposer that withdraws the declaration; existing selections keep gating.',
         throws: ['from an unscoped context, for an empty list, or for duplicate ids.'],
@@ -4706,7 +4700,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'entries(agent: Agent): NavigationEntry[]',
-        description: 'The enabled, registered tools of one planned agent as the SDK presents them, in selection order.',
+        description: 'The enabled, registered tools of one planned agent as the SDK presents them, in selection order. A member the SDK alone reaches shows its guide; one the model may also call directly shows its description.',
         parameters: [{ name: 'agent', description: 'the agent whose selection to project.' }],
         returns: 'one entry per enabled registered member; empty without a plan.',
       },
@@ -8014,7 +8008,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'NavigationEntry',
-    declaration: 'export interface NavigationEntry {\n    readonly definition: ToolDefinition;\n    readonly module: string;\n    readonly resident: boolean;\n    readonly guidance?: string;\n}',
+    declaration: 'export interface NavigationEntry {\n    readonly definition: ToolDefinition;\n    readonly module: string;\n    readonly resident: boolean;\n    readonly native: boolean;\n}',
   },
   {
     name: 'Network',
@@ -10198,7 +10192,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SystemPrompt',
-    declaration: 'export class SystemPrompt extends Service {\n    static Config: z<Config>;\n    constructor(ctx: Context, config: Config);\n    section(section: PromptSection): () => void;\n    context(context: PromptContext): () => void;\n    suppressRuntimeContext(): () => void;\n    tools(provider: (context: AssembleContext) => ToolProviderResult): () => void;\n    variable(name: string, provider: (context: AssembleContext) => string | undefined): () => void;\n    async assemble(context: AssembleContext = {}): Promise<PromptAssembly>;\n    toolGuidance(context: AssembleContext, tool: string): string;\n}',
+    declaration: 'export class SystemPrompt extends Service {\n    static Config: z<Config>;\n    constructor(ctx: Context, config: Config);\n    section(section: PromptSection): () => void;\n    context(context: PromptContext): () => void;\n    suppressRuntimeContext(): () => void;\n    tools(provider: (context: AssembleContext) => ToolProviderResult): () => void;\n    variable(name: string, provider: (context: AssembleContext) => string | undefined): () => void;\n    async assemble(context: AssembleContext = {}): Promise<PromptAssembly>;\n}',
   },
   {
     name: 'TableKeyOf',
@@ -10414,7 +10408,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolNavigation',
-    declaration: 'export interface ToolNavigation {\n    readonly module?: string;\n    readonly overview?: string;\n    readonly relations?: readonly ToolNavigationRelation[];\n}',
+    declaration: 'export interface ToolNavigation {\n    readonly module?: string;\n    readonly overview?: string;\n    readonly guide?: string;\n    readonly relations?: readonly ToolNavigationRelation[];\n}',
   },
   {
     name: 'ToolNavigationRelation',

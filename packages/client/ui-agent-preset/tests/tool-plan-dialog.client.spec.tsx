@@ -68,9 +68,9 @@ describe('the tool plan header button', () => {
   })
 
   it('names the plan and opens the editor for this session', () => {
-    const { actions } = renderButton({ template: 'investigation', revision: 1 }, {}, null)
-    const button = screen.getByRole('button', { name: `${en.planHeaderHint}: ${en.toolPlanInvestigation}` })
-    expect(button.getAttribute('data-tool-plan-template')).toBe('investigation')
+    const { actions } = renderButton({ template: 'development', revision: 1 }, {}, null)
+    const button = screen.getByRole('button', { name: `${en.planHeaderHint}: ${en.toolPlanDevelopment}` })
+    expect(button.getAttribute('data-tool-plan-template')).toBe('development')
     fireEvent.click(button)
     expect(actions.open).toHaveBeenCalledWith('s1')
   })

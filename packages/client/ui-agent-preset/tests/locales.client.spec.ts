@@ -8,10 +8,6 @@ const translate = (bundle: typeof en) => (key: keyof typeof en): string => bundl
 describe('tool plan display copy', () => {
   it.each([
     ['development', 'toolPlanDevelopment'],
-    ['investigation', 'toolPlanInvestigation'],
-    ['cordis', 'toolPlanCordis'],
-    ['native', 'toolPlanNative'],
-    ['chat', 'toolPlanChat'],
   ] as const)('localizes the shipped %s plan in English and Chinese', (id, key) => {
     expect(toolPlanLabel(id, translate(en))).toBe(en[key])
     expect(toolPlanLabel(id, translate(zh))).toBe(zh[key])

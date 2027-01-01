@@ -4,11 +4,11 @@ Status: implemented
 
 [English](2027-01-01-tool-guidance-follows-the-tool-plan.md) | 中文
 
-> 扩展[会话自有的工具方案、`hv` SDK 与受限执行单元](2026-12-31-session-tool-plans-and-restricted-ptc.md)（本 note 接入的三态成员与 SDK 投影）。
+> 扩展[会话自有的工具方案、`tools` SDK 与受限执行单元](2026-12-31-session-tool-plans-and-restricted-ptc.md)（本 note 接入的三态成员与 SDK 投影）。下文有两个决定已不再成立——常驻成员预先读到为直接调用写的指引，按需成员把该指引带给 `inspect`——由 [SDK 根与 guide](2027-01-01-sdk-root-tools-and-guides.md) 取代；无法到达工具的 scope 不渲染相关内容的规则不变，`SystemPrompt.toolGuidance` 与 `NavigationEntry.guidance` 已不存在。
 
 ## 问题
 
-工具方案承诺：按需工具在模型查看之前，模型读不到关于它的任何内容；禁用工具则什么都不读。注册表对工具列表和 `hv` 声明兑现了这个承诺，但对工具插件注册的指引没有：每个 `tool:*` 提示词段落对每个会话都渲染，方案说什么都一样。在出厂 Web 组合上实测（系统提示词正文字符数，Linux）：
+工具方案承诺：按需工具在模型查看之前，模型读不到关于它的任何内容；禁用工具则什么都不读。注册表对工具列表和 `tools` 声明兑现了这个承诺，但对工具插件注册的指引没有：每个 `tool:*` 提示词段落对每个会话都渲染，方案说什么都一样。在出厂 Web 组合上实测（系统提示词正文字符数，Linux）：
 
 | 会话 | `tool:*` 段落 | 其体积 |
 |---|---|---|
@@ -16,7 +16,7 @@ Status: implemented
 | `future` / `development` | 20——原样不变 | 10,364 |
 | `future` / `chat`（未启用任何工具） | 18 | 9,299 |
 
-于是纯对话会话带着 `workflow`、`peer`、网络工具等的使用策略；`development` 带着十二个只能按需到达的工具的指引，措辞还是「Use the web_search tool」，而请求里并没有这个工具可调；`chat` 还渲染了它根本到不了的 `hv` 的使用规则。两个插件（`apply_patch`、`subagent`）各自用 `ctx.tools.get` 手写了门控，但按需成员的指引同样会漏过去。
+于是纯对话会话带着 `workflow`、`peer`、网络工具等的使用策略；`development` 带着十二个只能按需到达的工具的指引，措辞还是「Use the web_search tool」，而请求里并没有这个工具可调；`chat` 还渲染了它根本到不了的 `tools` 的使用规则。两个插件（`apply_patch`、`subagent`）各自用 `ctx.tools.get` 手写了门控，但按需成员的指引同样会漏过去。
 
 ## 决定
 
@@ -49,12 +49,12 @@ Status: implemented
 
 `development` 提示词剩下的大头是 `tools:sdk` 段（十三个常驻声明共 20,638 字符）；模板预先声明哪些工具是模板的决定，不属于这套机制。
 
-按需成员的指引措辞仍然说「the tool」；模型现在是在调用 `hv.<module>.<member>` 时读到它，`inspect` 已在旁边打印了这个名字。逐包改写措辞属于逐包拆分那一批工作。
+按需成员的指引措辞仍然说「the tool」；模型现在是在调用 `tools.<module>.<member>` 时读到它，`inspect` 已在旁边打印了这个名字。逐包改写措辞属于逐包拆分那一批工作。
 
 ## 验证
 
 - `dsh-system-prompt`：贡献声明的名字到达组装结果；`toolGuidance` 按顺序拼接点名的 section，scope 自己的 section 排在全局之后。
 - `dsh-tools`：无方案的 scope 读到它到达的工具的指引，对没人注册的工具什么都不读；按需成员的指引离开提示词、进入目录，成员改为常驻后不再携带；context 以同样方式门控；什么都没启用的方案不渲染 SDK 文本。
 - `navigation`：指引只在检视成员时打印，不出现在系统文本、上下文清单或模块清单里。
-- Web e2e `tool-guidance`（出厂组合）：经典会话读到全部二十个段落；`development` 读到八个常驻段落，`web_search` 的指引挂在成员上；`chat` 一个都不读，也没有 `hv` 使用规则。
+- Web e2e `tool-guidance`（出厂组合）：经典会话读到全部二十个段落；`development` 读到八个常驻段落，`web_search` 的指引挂在成员上；`chat` 一个都不读，也没有 `tools` 使用规则。
 - ACP 与 Headless 的无密钥快照：除 `cordis-inspect-jsdoc` 外不变；该快照钉住了 `NavigationEntry` 的声明，现在带 `guidance`（已无密钥刷新）。

@@ -328,7 +328,12 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
 
   const tool = defineTool({
     name: 'grep',
-    sdk: { module: 'files' },
+    sdk: {
+      module: 'files',
+      guide: 'Returns `{ matches: [{ path, lineNumber, line }], incomplete? }`. '
+        + 'Use it for every content search, never shell `grep` or `rg`. '
+        + `A matching line longer than ${GREP_MAX_LINE_BYTES} bytes is cut: read that path with \`offset: lineNumber\` and continue with \`line_byte_offset\`.`,
+    },
     description: 'Search file contents with a ripgrep regular expression. Returns matching lines with line numbers, grouped by file. '
       + 'Includes hidden files and skips files the project ignores (.gitignore, .ignore) unless respectIgnore is false. '
       + `Returns the first ${caps.maxMatches} matches inline; a capped result reports where the complete match list was saved. `

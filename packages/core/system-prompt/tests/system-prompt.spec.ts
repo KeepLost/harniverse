@@ -2,7 +2,6 @@
 
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { createScope } from '@deepseek-ai/dsh-scope'
 import SystemPrompt, { AssembleContext, HARNESS_IDENTITY, PromptAssembly, renderContextSnapshot, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 
 /**
@@ -130,20 +129,10 @@ describe('SystemPrompt', () => {
     ctx.systemPrompt.section({ name: 'b', order: 1, tools: ['read', 'glob'], text: () => 'Files first.' })
     ctx.systemPrompt.section({ name: 'c', order: 0, tools: ['glob'], text: '' })
     ctx.systemPrompt.context({ name: 'k', order: 0, tools: ['glob'], text: 'Providers: none' })
-    const key = {}
-    await ctx.plugin(Object.assign((inner: Context) => {
-      createScope(inner, key).ctx.systemPrompt.section({ name: 'scoped', order: 3, tools: ['read'], text: 'Scoped read.' })
-    }, { inject: ['systemPrompt'] }))
 
     const assembly = contributed(await ctx.systemPrompt.assemble())
     expect(assembly.map(section => [section.name, section.tools])).toEqual([['c', ['glob']], ['b', ['read', 'glob']], ['a', ['read']]])
     expect((await ctx.systemPrompt.assemble()).contexts.filter(entry => entry.name === 'k').map(entry => [entry.name, entry.tools])).toEqual([['k', ['glob']]])
-
-    expect(ctx.systemPrompt.toolGuidance({}, 'read')).toBe('Files first.\n\nRead with care.')
-    expect(ctx.systemPrompt.toolGuidance({}, 'glob')).toBe('Files first.')
-    expect(ctx.systemPrompt.toolGuidance({}, 'write')).toBe('')
-    // A scope's own section joins the global ones, after them by order.
-    expect(ctx.systemPrompt.toolGuidance({ scope: key }, 'read')).toBe('Files first.\n\nRead with care.\n\nScoped read.')
   })
 
   it('removes contributions when the contributing fiber is disposed (HMR safety)', async () => {

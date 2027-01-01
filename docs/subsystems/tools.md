@@ -508,9 +508,9 @@ How a tool wants its call shown in a UI (an editor tool-call card, a CLI log lin
 
 The full presentation field docs live in [`packages/core/tools/src/presentation.ts`](../../packages/core/tools/src/presentation.ts). The `bash` schema and executor are on [shell.md](shell.md); generic background controls are on [jobs.md](jobs.md).
 
-## Session tool plans and the `hv` SDK
+## Session tool plans and the `tools` SDK
 
-A composition declares templates (`presentPlans`); a session copies one into its own selection, which the registry enforces at every entry point. A member setting is how one session reaches one tool; the `native` flag additionally accepts a direct call. `navigation` projects the enabled tools into the `hv` SDK from one sorted catalog. See the [tool plan Agent Note](../../.agents/notes/implemented/architecture/2026-12-31-session-tool-plans-and-restricted-ptc.md).
+A composition declares templates (`presentPlans`); a session copies one into its own selection, which the registry enforces at every entry point. A member setting is how one session reaches one tool; the `native` flag additionally accepts a direct call. `navigation` projects the enabled tools into the `tools` SDK from one sorted catalog. The text beside a declaration is the provider's `sdk.guide` for a member a program reaches and the description for a member that also takes direct calls; a tool that declares no guide keeps its description. The `tool:*` sections plugins register are written for direct calls, so a planned session keeps one only when a tool it names is native. See the [tool plan Agent Note](../../.agents/notes/implemented/architecture/2026-12-31-session-tool-plans-and-restricted-ptc.md).
 
 ```ts type-equiv
 /** A reusable selection a composition offers; a session copies one at import and edits its own copy. */
@@ -606,18 +606,25 @@ interface NavigationEntry {
   readonly module: string
   /** Whether the full declaration is provided up front. */
   readonly resident: boolean
-  /** The prompt guidance registered about this tool, carried for a member reached only on demand. */
-  readonly guidance?: string
+  /** Whether the model may also call the tool directly; a direct call reads the description, not the guide. */
+  readonly native: boolean
 }
 ```
 
 ```ts type-equiv
 /** Provider-declared SDK metadata: where a tool lives, what it is for, and what it leads to. */
 interface ToolNavigation {
-  /** Dotted module path under `hv`; omitted uses the session's default for the tool, empty places the member at the root. */
+  /** Dotted module path under `tools`; omitted uses the session's default for the tool, empty places the member at the root. */
   readonly module?: string
   /** One sentence on what the module is for; the first member to declare it wins. */
   readonly overview?: string
+  /**
+   * How a program uses the tool: what it returns and the mistakes to avoid, a
+   * few sentences written for a caller that has the declaration beside it.
+   * Shown instead of the description wherever the model reaches the tool
+   * through the SDK only; omitted keeps the description.
+   */
+  readonly guide?: string
   readonly relations?: readonly ToolNavigationRelation[]
 }
 ```
@@ -736,7 +743,7 @@ presentAs(mode: ToolPresentationMode): () => void
 
 /**
  * Offer tool plan templates to every agent composed under the calling scope
- * and project planned scopes into the `hv` SDK: the `tools:sdk` section and
+ * and project planned scopes into the `tools` SDK: the `tools:sdk` section and
  * the `tools:sdk-navigation` runtime context render per scope. A session
  * copies a template at import and thereafter runs on its own selection;
  * until a selection exists, no tool of a planned scope is reachable. One
@@ -756,7 +763,8 @@ plans(scope?: ScopeKey): readonly ToolPlanTemplate[] | undefined
 
 /**
  * The enabled, registered tools of one planned agent as the SDK presents
- * them, in selection order.
+ * them, in selection order. A member the SDK alone reaches shows its guide;
+ * one the model may also call directly shows its description.
  * @param agent - the agent whose selection to project.
  * @returns one entry per enabled registered member; empty without a plan.
  */

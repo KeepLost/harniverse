@@ -69,7 +69,12 @@ export function applyWriteTool(ctx: Context, sandbox: FsSandboxController): void
 
   ctx.tools.register(defineTool({
     name: 'write',
-    sdk: { module: 'files' },
+    sdk: {
+      module: 'files',
+      guide: 'Creates or replaces a whole file and returns `{ path, operation, before, after }`. '
+        + 'An existing file must have been read first: the default fs-observation-policy rejects the call otherwise. '
+        + 'Use `edit` for targeted changes.' + (sandbox.escalationModes.length > 0 ? ' A call made from a program cannot escalate: omit `sandbox_permissions` and `justification`.' : ''),
+    },
     description: 'Create or fully replace a text file.',
     parameters: {
       file_path: { type: 'string', required: true, description: 'Path to write, resolved by the filesystem backend.' },

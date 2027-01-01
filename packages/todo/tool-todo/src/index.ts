@@ -298,6 +298,11 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.tools.register(defineTool({
     name: TODO_WRITE_TOOL_NAME,
+    sdk: {
+      module: 'todo',
+      guide: 'Replaces the whole task list and returns `{ todos, counts }`. Send the complete list on every call. '
+        + 'Use it for multi-step work: one item per step, `in_progress` while working on it, `completed` as soon as it is done.',
+    },
     description: describe(allowParallel, autoContinueIncomplete ? maxAutoContinueTurns : undefined),
     parameters: {
       todos: {

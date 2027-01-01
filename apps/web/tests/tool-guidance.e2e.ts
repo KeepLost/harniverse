@@ -1,9 +1,8 @@
-// Web e2e scenario: tool guidance follows the session's tool plan. The
-// sections tool plugins register name the tools they are about, and the
-// registry keeps each one only where the model can act on it. A classic
-// session reads all of it; a `future` session reads it up front only for
-// tools it declares up front, carries the rest beside the declaration
-// `inspect` shows, and a plan that enables nothing reads none.
+// Web e2e scenario: how a session's tool plan presents its tools. The
+// sections tool plugins register are written for direct calls ("use the read
+// tool"), so a classic session reads all of them; a `future` session reaches
+// its tools through programs and reads each declared one's guide beside its
+// declaration instead, with no direct-call prose anywhere in the request.
 //
 // Zero model calls: no replay fixture mounts, so a stray stream fails loud.
 import { fileURLToPath } from 'node:url'
@@ -16,11 +15,12 @@ type PromptAssembly = Awaited<ReturnType<WebScaffold['ctx']['systemPrompt']['ass
 
 const SHIPPED_PRESETS = fileURLToPath(new URL('../../cli/config/agent-presets', import.meta.url))
 
-/** Guidance the development plan reaches only on demand: none may sit in the prompt. */
-const ON_DEMAND = ['tool:web_search', 'tool:web_fetch', 'tool:session-query', 'tool:goal', 'tool:workflow', 'tool:peer',
-  'tool:remote_host', 'tool:network_topology', 'tool:network_relation', 'tool:network_queue', 'tool:network_transfer']
-/** Guidance the development plan declares up front. */
-const RESIDENT = ['tool:read', 'tool:glob', 'tool:grep', 'tool:edit', 'tool:write', 'tool:apply_patch', 'tool:bash', 'tool:jobs']
+/** Guidance written for direct calls; some names are on demand and some are declared up front in the development plan. */
+const DIRECT_CALL_GUIDANCE = ['tool:read', 'tool:glob', 'tool:grep', 'tool:edit', 'tool:write', 'tool:apply_patch', 'tool:bash', 'tool:jobs',
+  'tool:web_search', 'tool:web_fetch', 'tool:session-query', 'tool:goal', 'tool:workflow', 'tool:subagent',
+  'tool:peer', 'tool:remote_host', 'tool:network_topology', 'tool:network_relation', 'tool:network_queue', 'tool:network_transfer']
+/** The opening of the `read` guide as the shipped tool declares it. */
+const READ_GUIDE = 'Use it for every file read'
 
 describe('web e2e: tool guidance follows the tool plan', () => {
   let scaffold: WebScaffold
@@ -50,25 +50,29 @@ describe('web e2e: tool guidance follows the tool plan', () => {
   it('reads every tool guidance in a classic session', async () => {
     const assembly = await promptFor('standard', 'standard')
     const sections = toolSections(assembly)
-    for (const name of [...RESIDENT, ...ON_DEMAND]) expect(sections).toContain(name)
+    for (const name of DIRECT_CALL_GUIDANCE) expect(sections).toContain(name)
     expect(assembly.sections.find(section => section.name === 'tools:sdk')).toBeUndefined()
   })
 
-  it('keeps only the declared-up-front guidance in a planned session and carries the rest for inspect', async () => {
+  it('presents a planned session through declarations and guides only, carrying the rest for inspect', async () => {
     const assembly = await promptFor('development', 'future', 'development')
-    const sections = toolSections(assembly)
-    for (const name of RESIDENT) expect(sections).toContain(name)
-    for (const name of ON_DEMAND) expect(sections).not.toContain(name)
-    const agent = scaffold.ctx.agents.get(SessionId('tool-guidance-development'))!
-    const onDemand = scaffold.ctx.tools.entries(agent).filter(entry => !entry.resident)
-    expect(onDemand.map(entry => entry.definition.name)).toContain('web_search')
-    expect(onDemand.find(entry => entry.definition.name === 'web_search')?.guidance).toContain('Use the web_search tool')
-  })
-
-  it('reads no tool guidance and no SDK usage rule in a pure conversation', async () => {
-    const assembly = await promptFor('chat', 'future', 'chat')
+    // No member of the shipped plan takes direct calls, so no direct-call guidance reaches the request.
     expect(toolSections(assembly)).toEqual([])
-    expect(assembly.sections.find(section => section.name === 'tools:sdk')?.text).toBe('')
-    expect(assembly.tools).toEqual([])
+    const sdk = assembly.sections.find(section => section.name === 'tools:sdk')?.text ?? ''
+    expect(sdk).toContain('Call a tool as `await tools.<module>.<member>(args)`')
+    for (const declaration of ['`tools.files.read(', '`tools.shell.bash(', '`tools.jobs.job_output(', '`tools.todo.todo_write(']) expect(sdk).toContain(declaration)
+    expect(sdk).toContain(READ_GUIDE)
+    expect(sdk).toContain('wait again or pass a larger `timeout_ms` instead of polling')
+    expect(sdk).toContain('check `exitCode` before building on a result')
+    expect(sdk).toContain('a call made from a program cannot escalate')
+    // The one section left that speaks of reading a file names no tool the model cannot call.
+    expect(assembly.sections.find(section => section.name === 'context:file-reference')?.text).toContain('Read such a file when its contents are needed')
+    expect(sdk).not.toContain('Use the read tool')
+    // On-demand members stay out of the request until `inspect` lists them, and nothing in the plan takes direct calls.
+    expect(sdk).not.toContain('web_search')
+    const agent = scaffold.ctx.agents.get(SessionId('tool-guidance-development'))!
+    const entries = scaffold.ctx.tools.entries(agent)
+    expect(entries.filter(entry => !entry.resident).map(entry => entry.definition.name)).toContain('web_search')
+    expect(entries.some(entry => entry.native)).toBe(false)
   })
 })

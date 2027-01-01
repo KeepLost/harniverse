@@ -1133,7 +1133,7 @@ export class ToolRuntime extends Service {
 
   /**
    * Offer tool plan templates to every agent composed under the calling scope
-   * and project planned scopes into the `hv` SDK: the `tools:sdk` section and
+   * and project planned scopes into the `tools` SDK: the `tools:sdk` section and
    * the `tools:sdk-navigation` runtime context render per scope. A session
    * copies a template at import and thereafter runs on its own selection;
    * until a selection exists, no tool of a planned scope is reachable. One
@@ -1164,7 +1164,7 @@ export class ToolRuntime extends Service {
         },
         { label: 'tools.presentPlans()' },
       )
-      // The registry owns the `hv` projection of every planned scope under this
+      // The registry owns the `tools` projection of every planned scope under this
       // declaration: the stable SDK section and the module listing as runtime
       // context. Both render empty for a scope that is not on a plan.
       const projection = (scope: ScopeKey | undefined, part: 'system' | 'context'): string => {
@@ -1205,7 +1205,8 @@ export class ToolRuntime extends Service {
 
   /**
    * The enabled, registered tools of one planned agent as the SDK presents
-   * them, in selection order.
+   * them, in selection order. A member the SDK alone reaches shows its guide;
+   * one the model may also call directly shows its description.
    * @param agent - the agent whose selection to project.
    * @returns one entry per enabled registered member; empty without a plan.
    */
@@ -1218,16 +1219,11 @@ export class ToolRuntime extends Service {
       if (member.mode === 'disabled') continue
       const definition = view.visible.get(member.name)
       if (definition === undefined) continue
-      // Guidance a session reads up front stays in the prompt for a resident
-      // or native member; a member reached only on demand carries it in the
-      // catalog, where `inspect` shows it beside the declaration.
-      const onDemand = member.mode === 'demand' && ! member.native
-      const guidance = onDemand ? this.ctx.systemPrompt.toolGuidance({ scope: agent }, member.name) : ''
       entries.push({
         definition,
         module: definition.sdk?.module ?? '',
         resident: member.mode === 'resident',
-        ...guidance.length > 0 ? { guidance } : {},
+        native: member.native,
       })
     }
     return entries
@@ -1235,10 +1231,11 @@ export class ToolRuntime extends Service {
 
   /**
    * Keep each tool-dependent prompt contribution for the scope that can act
-   * on it. A scope that cannot reach any named tool reads neither the
-   * contribution nor the tool; a session on a tool plan additionally reads
-   * it only when a named tool is declared up front, since an on-demand
-   * member's guidance travels in the SDK catalog instead.
+   * on it as written. The contributions speak of tools the model calls
+   * directly ("use the read tool"), so a scope that cannot reach any named
+   * tool reads neither the contribution nor the tool, and a session on a tool
+   * plan reads one only when a named tool also accepts direct calls: a member
+   * the SDK alone reaches is presented by its declaration and guide instead.
    * Only the waterfall's value is filtered, so contributions other listeners add are gated the same way.
    * @param _assembly - the assembly the providers built; superseded by the waterfall's value.
    * @param context - the assembly's scope.
@@ -1256,7 +1253,7 @@ export class ToolRuntime extends Service {
       if (!view.visible.has(name)) return false
       if (!view.planned) return true
       const member = view.selection?.members.find(candidate => candidate.name === name)
-      return member !== undefined && (member.mode === 'resident' ||  member.native)
+      return member !== undefined && member.native
     })
     return {
       ...result,
