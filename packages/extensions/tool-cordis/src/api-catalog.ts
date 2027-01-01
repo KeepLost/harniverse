@@ -4700,7 +4700,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'entries(agent: Agent): NavigationEntry[]',
-        description: 'The enabled, registered tools of one planned agent as the SDK presents them, in selection order. A member the SDK alone reaches shows its guide; one the model may also call directly shows its description.',
+        description: 'The enabled, registered tools of one planned agent as the SDK presents them, in selection order. Direct-only members have no SDK binding.',
         parameters: [{ name: 'agent', description: 'the agent whose selection to project.' }],
         returns: 'one entry per enabled registered member; empty without a plan.',
       },
@@ -8008,7 +8008,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'NavigationEntry',
-    declaration: 'export interface NavigationEntry {\n    readonly definition: ToolDefinition;\n    readonly module: string;\n    readonly resident: boolean;\n    readonly native: boolean;\n}',
+    declaration: 'export interface NavigationEntry {\n    readonly definition: ToolDefinition;\n    readonly module: string;\n    readonly resident: boolean;\n    readonly confined: boolean;\n}',
   },
   {
     name: 'Network',
@@ -10352,7 +10352,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolDefinition',
-    declaration: 'export interface ToolDefinition extends ToolSchema {\n    readonly output: ToolOutputDefinition;\n    execute(args: unknown, exec: ToolRunContext): Promise<unknown>;\n    finalizeContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    timeoutMs?: number;\n    readonly providerId?: string;\n    readonly operationId?: string;\n    readonly sdk?: ToolNavigation;\n    isConcurrencySafe?(args: unknown): boolean;\n    presentCall?(args: unknown): ToolCallView | undefined;\n    presentResult?(args: unknown, result: ToolResult): ToolResultView | undefined;\n}',
+    declaration: 'export interface ToolDefinition extends ToolSchema {\n    readonly output: ToolOutputDefinition;\n    execute(args: unknown, exec: ToolRunContext): Promise<unknown>;\n    finalizeContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    timeoutMs?: number;\n    readonly providerId?: string;\n    readonly operationId?: string;\n    readonly history?: \'rewrite\';\n    readonly sdk?: ToolNavigation;\n    isConcurrencySafe?(args: unknown): boolean;\n    presentCall?(args: unknown): ToolCallView | undefined;\n    presentResult?(args: unknown, result: ToolResult): ToolResultView | undefined;\n}',
   },
   {
     name: 'ToolDispatchExecution',
@@ -10408,7 +10408,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolNavigation',
-    declaration: 'export interface ToolNavigation {\n    readonly module?: string;\n    readonly overview?: string;\n    readonly guide?: string;\n    readonly relations?: readonly ToolNavigationRelation[];\n}',
+    declaration: 'export interface ToolNavigation {\n    readonly name?: string;\n    readonly parameters?: Readonly<Record<string, string>>;\n    readonly module?: string;\n    readonly overview?: string;\n    readonly guide?: string;\n    readonly relations?: readonly ToolNavigationRelation[];\n}',
   },
   {
     name: 'ToolNavigationRelation',

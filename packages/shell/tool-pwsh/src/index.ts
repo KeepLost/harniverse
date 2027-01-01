@@ -194,7 +194,6 @@ function timeoutGuidance(
  * tool through programs only.
  * @param shellName - the platform shell the executor runs.
  * @param backgroundEnabled - whether `run_in_background` is offered.
- * @param escalationModes - the sandbox modes a denied command may be retried in.
  * @param limits - the foreground timeout bounds, when the executor declares them.
  * @param promoteOnTimeout - whether an explicitly timed-out command continues as a job.
  * @returns the guide shown beside the declaration.
@@ -202,22 +201,20 @@ function timeoutGuidance(
 function pwshGuide(
   shellName: string,
   backgroundEnabled: boolean,
-  escalationModes: readonly SandboxMode[],
   limits: ShellTimeoutLimits | undefined,
   promoteOnTimeout: boolean,
 ): string {
   return `Runs one \`${shellName} -c\` command and returns \`{ kind: 'foreground', exitCode, timedOut, stdout: { text, truncated, spillPath? }, stderr }\`: `
     + 'check `exitCode` before building on a result. Each call is a fresh shell, so pass `workdir` instead of `cd`. '
-    + 'Long output keeps its tail; `truncated` names the spill file with the rest. '
-    + (backgroundEnabled ? '`run_in_background: true` returns `{ kind: \'background\', jobId }` at once: collect that job with `job_output` before the final answer. ' : '')
+    + 'Long output keeps its tail; if `truncated`, check `spillPath` for the rest. '
+    + (backgroundEnabled ? '`run_in_background: true` returns `{ kind: \'background\', jobId }` at once: collect that job with `tools.jobs.output` before the final answer. ' : '')
     + (limits !== undefined
       ? `Without \`timeoutMs\` a command is killed at ${limits.defaultMs} ms and reports \`timedOut: true\`; `
         + (promoteOnTimeout
           ? 'with an explicit `timeoutMs` an expired command keeps running and the result is `{ kind: \'timeout-background\', jobId }`. '
           : 'with an explicit `timeoutMs` the limit is raised and an expired command is killed the same way. ')
       : '')
-    + 'Send only the fields that change this call'
-    + (escalationModes.length > 0 ? '; a call made from a program cannot escalate, so omit `sandbox_permissions` and `justification`.' : '.')
+    + 'Send only the fields that change this call.'
 }
 
 /* jscpd:ignore-end */
@@ -395,7 +392,13 @@ export function apply(ctx: Context, config: Config = {}): void {
     name: 'pwsh',
     sdk: {
       module: 'shell',
-      guide: pwshGuide('pwsh', backgroundEnabled, escalationModes, timeoutLimits, promoteOnTimeout),
+      overview: 'To run workspace commands, execute a shell and check its output and exit status.',
+      parameters: {
+        description: 'Summarize the command in 5–10 words.',
+        timeoutMs: 'Foreground time limit in milliseconds, capped by the configured maximum.',
+        run_in_background: 'Return a job ID immediately. No command timeout applies.',
+      },
+      guide: pwshGuide('pwsh', backgroundEnabled, timeoutLimits, promoteOnTimeout),
     },
     description: pwshDescription(backgroundEnabled, escalationModes, timeoutLimits, promoteOnTimeout),
     /* jscpd:ignore-start -- deliberate mirror of dsh-tool-bash's parameter surface (pwsh-tool-and-executor Agent Note). */

@@ -435,7 +435,10 @@ export function apply(ctx: Context, config: Config): void {
   ctx.systemPrompt.section({ name: `tool:${toolName}`, order: 120, tools: [toolName], text: policy(toolName) })
   ctx.tools.register(defineTool({
     name: toolName,
-    sdk: { module: 'network' },
+    sdk: {
+      module: 'network', name: toolName === 'network_queue' ? 'queue' : toolName,
+      overview: 'For reliable communication across instances, manage queues, publish messages and acknowledge deliveries.',
+    },
     description: DESCRIPTION,
     parameters: {
       operation: { type: 'string', required: true, enum: [...OPERATIONS], description: 'The queue operation to run.' },

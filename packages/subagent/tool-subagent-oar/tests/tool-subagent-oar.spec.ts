@@ -57,6 +57,13 @@ function callTool(ctx: Context, name: string, args: unknown, agent?: Agent) {
 }
 
 describe('subagent_oar tool', () => {
+  it('uses the configured name for a distinct external agent binding', async (test) => {
+    const { ctx } = await setup()
+    test.onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(externalTool, { toolName: 'review', providers: { codex: 'codex-provider' } })
+    expect(ctx.tools.get('review')?.sdk).toMatchObject({ module: 'subagents', name: 'review' })
+  })
+
   it('selects one configured provider per call and exposes only task inputs', async (test) => {
     const { ctx, parent, calls } = await setup()
     test.onTestFinished(() => ctx.fiber.dispose())

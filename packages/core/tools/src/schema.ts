@@ -507,6 +507,8 @@ export interface DefineToolOptions<S extends ParameterSchemaSpec, O extends Valu
    * model-visible as a schema field.
    */
   readonly sdk?: ToolNavigation
+  /** Tools replacing earlier conversation content must declare `rewrite` and run directly. */
+  readonly history?: 'rewrite'
   /**
    * Pure classifier for sibling overlap.
    * @param args - typed validated arguments.
@@ -620,6 +622,7 @@ export function defineTool<const S extends ParameterSchemaSpec, const O extends 
     },
     ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     ...(options.sdk !== undefined ? { sdk: options.sdk } : {}),
+    ...(options.history !== undefined ? { history: options.history } : {}),
     async execute(args: unknown, exec: ToolRunContext): Promise<JsonValue> {
       const violations = validate(args)
       if (violations.length > 0) throw new ToolArgsError(violations)

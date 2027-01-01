@@ -10,7 +10,6 @@ import {
   toolPairingBalancedAfter,
   toolPairingBalancedBefore,
 } from '@deepseek-ai/dsh-compaction'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Message } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent'
@@ -209,17 +208,13 @@ export function resolveSpan(session: Session, from: number, to: number): Resolve
   }
 }
 
-/** Arguments of one compaction request, validated before it is queued or run. */
+/** Arguments of one compaction request, validated before execution. */
 interface CompactionRequest {
   readonly reason?: string
   readonly from?: number
   readonly to?: number
 }
 
-/** Compaction requests programs submitted, by agent; each runs once at that agent's next request boundary. */
-const queued = new WeakMap<Agent, CompactionRequest[]>()
-
-/** Validate a span request the way the direct path does, before anything is queued. */
 function validateRequest(args: CompactionRequest): string | undefined {
   const reason = args.reason?.trim() ?? ''
   if (reason.length === 0) return 'context_compact reason must not be empty'
@@ -253,17 +248,13 @@ async function compact(ctx: Context, agent: Agent, args: CompactionRequest, sign
 export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'context_compact',
-    sdk: {
-      module: 'compaction',
-      guide: 'Queues a compaction of older history and returns a string reporting what it did. '
-        + 'From inside a program the request is accepted now and runs before the next model request; its report arrives then. '
-        + '`outline: true` lists the compactable positions instead of compacting: read it before choosing `from` and `to`, which shift after every compaction.',
-    },
-    description: 'Compact older conversation history while retaining recent context, replacing the compacted messages with a summary. Use after detailed prior context is no longer needed. Without from and to, policy keeps a recent tail and compacts everything before it; pass outline: true first to choose a span yourself. From inside a program the request is accepted now and runs before the next model request; its report arrives then.',
+    history: 'rewrite',
+    description: 'Compact older conversation history into a summary when the details are no longer needed. Call this tool directly, outside any program. Omit from and to to retain a recent tail automatically, or request an outline before choosing a span.',
     parameters: PARAMETERS,
     output: TEXT_OUTPUT,
     async execute(args, exec) {
       if (exec.agent === undefined) throw new Error('context_compact requires an active agent session')
+      if (exec.parent !== undefined) throw new Error('context_compact cannot run inside another tool')
       if (args.outline === true) {
         if (args.from !== undefined || args.to !== undefined) {
           throw new TypeError('context_compact outline lists positions and takes no from or to')
@@ -273,43 +264,7 @@ export function apply(ctx: Context): void {
       }
       const invalid = validateRequest(args)
       if (invalid !== undefined) throw new TypeError(invalid)
-      if (exec.parent === undefined) return await compact(ctx, exec.agent, args, exec.signal)
-      // Inside a program the request cannot run now: the program's own result
-      // and sub-calls must settle first. A session on a tool plan queues it
-      // for the next request boundary; any other composition keeps refusing.
-      if (ctx.tools.selection(exec.agent) === undefined) throw new Error('context_compact cannot run inside another tool')
-      const requests = queued.get(exec.agent) ?? []
-      requests.push({
-        reason: args.reason as string,
-        ...args.from === undefined ? {} : { from: args.from },
-        ...args.to === undefined ? {} : { to: args.to },
-      })
-      queued.set(exec.agent, requests)
-      return 'Compaction requested. It runs before the next model request; the report arrives with that request.'
+      return await compact(ctx, exec.agent, args, exec.signal)
     },
   }))
-
-  // The one boundary where restructuring the conversation is safe: the outer
-  // program and its sub-calls have settled, and no request is in flight.
-  ctx.on('agent/request', async ({ agent, signal }, next) => {
-    const proposed = await next()
-    const requests = queued.get(agent)
-    if (requests === undefined || requests.length === 0) return proposed
-    queued.delete(agent)
-    for (const args of requests) {
-      signal.throwIfAborted()
-      let report: string
-      try {
-        report = await compact(ctx, agent, args, signal)
-      } catch (error: unknown) {
-        if (signal.aborted) throw error
-        report = `Compaction request failed: ${error instanceof Error ? error.message : String(error)}`
-      }
-      agent.inject(createUserMessage({
-        content: [{ type: 'text', text: `<system-reminder>\ncontext_compact: ${report}\n</system-reminder>` }],
-        source: { kind: 'plugin', plugin: name },
-      }))
-    }
-    return proposed
-  })
 }

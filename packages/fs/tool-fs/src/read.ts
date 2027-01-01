@@ -107,6 +107,7 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps): void {
     name: 'read',
     sdk: {
       module: 'files',
+      overview: 'For workspace changes, locate files, read their contents and apply targeted edits.',
       guide: 'Returns `{ path, offset, lines: [{ number, text, complete? }], totalLines?, next? }`. '
         + 'Use it for every file read, never shell text commands such as cat, sed -n, head, or tail: every line carries its number. '
         + 'When `next` is present the file continues there: pass `offset: next.offset, line_byte_offset: next.lineByteOffset` unchanged. '

@@ -299,6 +299,11 @@ export function apply(ctx: Context, config: Config = {}): void {
   }, { prepend: true })
   ctx.tools.register(defineTool({
     name: 'artifact_read',
+    sdk: {
+      module: 'artifacts', name: 'read',
+      parameters: { cursor: 'Continuation cursor from the previous page. Pass it unchanged.' },
+      overview: 'When a result includes an artifact locator, retrieve its text one page at a time.',
+    },
     description: 'Read one bounded text page from a stored artifact by opaque locator. Use locators returned by '
       + 'artifact notices, and pass any returned cursor back unchanged to continue. Do not interpret or modify '
       + 'locators or cursors. Returns the exact text page and continuation guidance when more text remains.',

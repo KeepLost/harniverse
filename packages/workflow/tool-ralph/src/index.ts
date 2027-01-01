@@ -412,7 +412,10 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.tools.register(defineTool({
     name: 'ralph',
-    sdk: { module: 'workflow' },
+    sdk: {
+      module: 'workflow', name: 'ralph',
+      overview: 'For an explicitly requested Ralph loop, run fresh workers in rounds toward the same objective.',
+    },
     description: DESCRIPTION,
     parameters: {
       objective: {

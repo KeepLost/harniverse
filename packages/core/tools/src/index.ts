@@ -25,7 +25,7 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type { ToolCallView, ToolResultView } from './presentation.ts'
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from './json-schema.ts'
 import type { JsonSchemaNode } from './json-schema.ts'
-import { assertTypescriptRuntime, createRunCodeTool, retainedEnvironmentReminder, RUN_CODE_NAME, SDK_SECTION_ORDER } from './ptc.ts'
+import { assertTypescriptRuntime, createRunCodeTool, restrictedSchema, retainedEnvironmentReminder, RUN_CODE_NAME, SDK_SECTION_ORDER } from './ptc.ts'
 import { PtcImage } from '@deepseek-ai/dsh-ptc-runtime'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import { resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm/content'
@@ -33,7 +33,7 @@ import { projectBindingSchema, renderToolsSdk } from './ts-types.ts'
 import type { ToolSdkSchema } from './ts-types.ts'
 import { readPlanSelection, resolveMembers, templateMembers } from './plan.ts'
 import type { ToolPlanDraft, ToolPlanEventData, ToolPlanMember, ToolPlanMemberView, ToolPlanSelection, ToolPlanTemplate, ToolPlanView } from './plan.ts'
-import { navigation } from './navigation.ts'
+import { accessPath, navigation } from './navigation.ts'
 import type { NavigationEntry, ToolNavigation } from './navigation.ts'
 
 /**
@@ -277,7 +277,9 @@ export interface ToolDefinition extends ToolSchema {
   readonly providerId?: string
   /** Stable operation identity inside the provider (an MCP server's original tool name). */
   readonly operationId?: string
-  /** SDK navigation metadata: module path, overview, examples, and declared relations. */
+  /** The default is append-only. Replacing earlier conversation content requires a direct call. */
+  readonly history?: 'rewrite'
+  /** SDK navigation metadata: module path, member name, overview, guide and relations. */
   readonly sdk?: ToolNavigation
   /**
    * Pure synchronous classifier for overlap with sibling tool calls. Only
@@ -1175,7 +1177,7 @@ export class ToolRuntime extends Service {
         const entries = this.entries(agent)
         return entries.length === 0 ? '' : navigation(entries)[part]
       }
-      yield ctx.systemPrompt.section({ name: 'tools:sdk', order: SDK_SECTION_ORDER, text: context => projection(context.scope, 'system') })
+      yield ctx.systemPrompt.section({ name: 'tools:sdk', order: SDK_SECTION_ORDER, interpolate: false, text: context => projection(context.scope, 'system') })
       yield ctx.systemPrompt.context({
         name: 'tools:sdk-navigation',
         order: SDK_SECTION_ORDER,
@@ -1205,8 +1207,7 @@ export class ToolRuntime extends Service {
 
   /**
    * The enabled, registered tools of one planned agent as the SDK presents
-   * them, in selection order. A member the SDK alone reaches shows its guide;
-   * one the model may also call directly shows its description.
+   * them, in selection order. Direct-only members have no SDK binding.
    * @param agent - the agent whose selection to project.
    * @returns one entry per enabled registered member; empty without a plan.
    */
@@ -1215,15 +1216,16 @@ export class ToolRuntime extends Service {
     const selection = view.selection
     if (selection === undefined) return []
     const entries: NavigationEntry[] = []
+    const confined = this.ctx.get('ptcRuntime')?.sandboxMode !== undefined
     for (const member of selection.members) {
-      if (member.mode === 'disabled') continue
+      if (member.mode === 'disabled' || member.native) continue
       const definition = view.visible.get(member.name)
-      if (definition === undefined) continue
+      if (definition === undefined || definition.history === 'rewrite') continue
       entries.push({
         definition,
         module: definition.sdk?.module ?? '',
         resident: member.mode === 'resident',
-        native: member.native,
+        confined,
       })
     }
     return entries
@@ -1297,7 +1299,12 @@ export class ToolRuntime extends Service {
     if (recorded !== undefined) {
       const selection = readPlanSelection(recorded.data)
       if (selection === undefined) throw new Error(`tools: session "${agent.session.id}" records a tools/plan event this version cannot read`)
-      this.selections.set(agent, { selection, changeId: (recorded.data as ToolPlanEventData).changeId, lastDraft: '' })
+      // Older selections may still place a history operation inside the SDK.
+      // Project the safe route on restore without modifying the durable record.
+      const registered = this.view(agent).registered
+      const members = selection.members.map(member => member.mode !== 'disabled' && registered.get(member.name)?.history === 'rewrite'
+        ? { ...member, native: true, mode: 'resident' as const } : member)
+      this.selections.set(agent, { selection: { ...selection, members }, changeId: (recorded.data as ToolPlanEventData).changeId, lastDraft: '' })
       return
     }
     if (typeof template !== 'string' && template !== undefined) {
@@ -1335,6 +1342,7 @@ export class ToolRuntime extends Service {
     const template = draft === undefined || draft.template === '' ? state.selection.template : draft.template
     const base = draft === undefined || draft.template === '' ? state.selection.members : templateMembers(this.templateOf(plans, draft.template))
     const members = draft === undefined ? state.selection.members : resolveMembers(base, draft.overrides)
+    if (draft !== undefined) this.validateRoutes(members, registered)
     const preview: ToolPlanSelection = {
       revision: draft === undefined ? state.selection.revision : state.selection.revision + 1,
       template,
@@ -1406,9 +1414,18 @@ export class ToolRuntime extends Service {
     return chosen
   }
 
+  private validateRoutes(members: readonly ToolPlanMember[], registered: ReadonlyMap<string, ToolDefinition>): void {
+    for (const member of members) {
+      if (!member.native && member.mode !== 'disabled' && registered.get(member.name)?.history === 'rewrite') {
+        throw new Error(`tools: ${member.name} can replace conversation history; select Native or disable it`)
+      }
+    }
+  }
+
   private commitSelection(
     agent: Agent, revision: number, template: string, changeId: string, lastDraft: string, members: readonly ToolPlanMember[],
   ): void {
+    this.validateRoutes(members, this.view(agent).registered)
     const copied = members.map(member => ({ ...member }))
     agent.session.append('tools/plan', { revision, template, changeId, members: copied } satisfies ToolPlanEventData)
     this.selections.set(agent, { selection: { revision, template, members: copied }, changeId, lastDraft })
@@ -1420,7 +1437,7 @@ export class ToolRuntime extends Service {
     const provider = definition?.providerId ?? 'builtin'
     return {
       id: member.name,
-      name: member.name,
+      name: member.native ? member.name : definition?.sdk?.name ?? member.name,
       module: definition?.sdk?.module ?? '',
       provider,
       mode: member.mode,
@@ -1439,10 +1456,16 @@ export class ToolRuntime extends Service {
   private headerBytes(selection: ToolPlanSelection, registered: ReadonlyMap<string, ToolDefinition>): number {
     const enabled = selection.members.filter(member => member.mode !== 'disabled' && registered.has(member.name))
     if (enabled.length === 0) return 0
-    const schemas = [this.requireCodeTransport(), ...enabled.filter(member => member.native).map(member => registered.get(member.name))]
-      .filter((definition): definition is ToolDefinition => definition !== undefined)
-      .map(definition => this.schemaOf(definition, false))
+    const native = enabled.filter(member => member.native).map(member => registered.get(member.name))
+    const schemas = this.planSchemas(native, true)
     return JSON.stringify(schemas).length
+  }
+
+  private planSchemas(native: (ToolDefinition | undefined)[], transport: boolean): ToolSchema[] {
+    const schemas = native.filter((definition): definition is ToolDefinition => definition !== undefined)
+      .map(definition => this.schemaOf(definition, false))
+    if (transport) schemas.unshift(restrictedSchema(this.ctx.get('ptcRuntime')))
+    return schemas
   }
 
   /** Whether two selections produce the same request header against the same registrations. */
@@ -1518,11 +1541,7 @@ export class ToolRuntime extends Service {
       const native = selection.members
         .filter(member => member.native && member.mode !== 'disabled')
         .map(member => view.visible.get(member.name))
-        .filter((definition): definition is ToolDefinition => definition !== undefined)
-      const transport = view.visible.get(RUN_CODE_NAME)
-      const schemas = [transport, ...native]
-        .filter((definition): definition is ToolDefinition => definition !== undefined)
-        .map(definition => this.schemaOf(definition, false))
+      const schemas = this.planSchemas(native, view.visible.has(RUN_CODE_NAME))
       return { schemas, knownNames: [...view.knownNames] }
     }
     const mode = this.modeFor(scope)
@@ -1781,11 +1800,12 @@ export class ToolRuntime extends Service {
     if (tool === undefined) return undefined
     if (view.selection !== undefined) {
       // The transport itself is directly callable whenever it is visible.
-      if (name === RUN_CODE_NAME) return tool
+      if (name === RUN_CODE_NAME) return nested ? undefined : tool
       // A planned session reaches a non-Native member only from inside a
       // transport program carrying a live registry token of the same agent.
       const member = view.selection.members.find(candidate => candidate.name === name)
-      return nested || member?.native === true ? tool : undefined
+      if (nested && tool.history === 'rewrite') return undefined
+      return member?.native === !nested ? tool : undefined
     }
     if (this.collapses(name, scope, nested)) return undefined
     return tool
@@ -2050,14 +2070,14 @@ export class ToolRuntime extends Service {
         // absent. Without the route the model reads a bare `unknown tool` for
         // a tool the prompt just declared and concludes the deployment is
         // broken rather than correcting itself.
-        const reachable = visible !== undefined && (view.selection === undefined
+        const reachable = !nested && visible !== undefined && (view.selection === undefined
           || view.selection.members.some(member => member.name === name && member.mode !== 'disabled'))
         return {
           kind: 'final-result',
           exec: execution,
           result: toolErrorResult(reachable
             ? new ToolNotFoundError(name, view.planned && view.selection !== undefined
-              ? `it is enabled for this session through the SDK only — call \`${name}\` from inside a \`${RUN_CODE_NAME}\` program instead`
+              ? `it is enabled for this session through the SDK only — call \`${accessPath(visible.sdk?.module ?? '', visible.sdk?.name ?? name)}\` from inside a \`${RUN_CODE_NAME}\` program instead`
               : `only \`${RUN_CODE_NAME}\` is callable directly — call \`${name}\` from inside a \`${RUN_CODE_NAME}\` program instead`)
             : new ToolNotFoundError(name)),
         }

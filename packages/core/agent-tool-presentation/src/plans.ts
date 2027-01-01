@@ -13,7 +13,7 @@ import type { ToolPlanTemplate } from '@deepseek-ai/dsh-tools'
 /** The working set a development session declares up front, reached through the SDK. */
 const DEVELOPMENT_RESIDENT = [
   'read', 'glob', 'grep', 'edit', 'write', 'apply_patch', 'bash', 'pwsh',
-  'todo_write', 'context_compact', 'job_output', 'job_list', 'job_kill',
+  'todo_write', 'job_output', 'job_list', 'job_kill',
 ] as const
 
 /** What a development session reaches after navigation. */
@@ -50,5 +50,5 @@ export interface ShippedToolPlanTemplate extends ToolPlanTemplate {
  * composition may declare more with `presentPlans`.
  */
 export const PLAN_TEMPLATES: readonly ShippedToolPlanTemplate[] = Object.freeze([
-  Object.freeze({ id: DEFAULT_TOOL_PLAN, label: 'Development', default: true, resident: DEVELOPMENT_RESIDENT, demand: DEVELOPMENT_DEMAND }),
+  Object.freeze({ id: DEFAULT_TOOL_PLAN, label: 'Development', default: true, resident: DEVELOPMENT_RESIDENT, demand: DEVELOPMENT_DEMAND, native: ['context_compact'] }),
 ])

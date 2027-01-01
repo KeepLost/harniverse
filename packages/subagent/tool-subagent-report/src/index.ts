@@ -70,7 +70,10 @@ export function installReportTool(
   try {
     disposeTool = childCtx.tools.register(defineTool({
       name: 'report',
-      sdk: { module: 'subagents' },
+      sdk: {
+        module: 'subagents', name: 'report',
+        overview: 'When working for a parent agent, send it a progress report.',
+      },
       description:
         'Report selected content to the agent that started you. Call this once before you finish, with a '
         + 'self-contained final result, and earlier for progress or findings that change what that agent does '

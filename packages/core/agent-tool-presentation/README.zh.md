@@ -18,7 +18,7 @@ preset 能拥有的是这份注册表的**呈现方式**。`ctx.tools.presentAs(
 
 一个 agent 只声明一次呈现方式。同一份组装里的第二次声明会被拒绝而不是合并：对「模型看到哪种形态」给出两个答案是矛盾，不是覆盖。
 
-`future` 是会话自有形态。该行立即声明出厂工具方案模板 `development`（默认），把每个 Agent 的选择投影为 `tools` SDK（`tools:sdk` 系统段落与 `tools:sdk-navigation` 运行时上下文），并在组合了 Agent 预设名册时把方案作为创建选项 `toolPlan` 提供。模板是本包的 `./plans` 数据入口（`PLAN_TEMPLATES`），不是插件入口上的值，因为 Headless 组合通过 `--tool-plan` 提供同一份模板而不挂载本行。本行还注册 `toolPlan` 投影——会话 `tools/plan` 记录中的模板与已提交修订号——因此会话标题对冷会话与活会话读到的方案同样真实。它不等待 `ptcRuntime`：该行之下的作用域从第一刻起就在方案上，因此没有受限运行时的部署会让 Agent 没有任何可达工具，而启用工具的出厂模板在 `agent/created` 处拒绝会话。
+`future` 是会话自有形态。开发方案将 `context_compact` 设为仅直调，其他启用的成员经 `run_code` 调用。该行立即声明出厂工具方案模板 `development`（默认），把每个 Agent 的选择投影为 `tools` SDK（`tools:sdk` 系统段落与 `tools:sdk-navigation` 运行时上下文），并在组合了 Agent 预设名册时把方案作为创建选项 `toolPlan` 提供。模板是本包的 `./plans` 数据入口（`PLAN_TEMPLATES`），不是插件入口上的值，因为 Headless 组合通过 `--tool-plan` 提供同一份模板而不挂载本行。本行还注册 `toolPlan` 投影——会话 `tools/plan` 记录中的模板与已提交修订号——因此会话标题对冷会话与活会话读到的方案同样真实。它不等待 `ptcRuntime`：该行之下的作用域从第一刻起就在方案上，因此没有受限运行时的部署会让 Agent 没有任何可达工具，而启用工具的出厂模板在 `agent/created` 处拒绝会话。
 
 ## 模型体验
 

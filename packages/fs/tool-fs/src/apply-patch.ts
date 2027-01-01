@@ -26,12 +26,12 @@ export function applyApplyPatchTool(ctx: Context, sandbox: FsSandboxController):
   ctx.tools.register(defineTool({
     name: 'apply_patch',
     sdk: {
-      module: 'files',
+      module: 'files', name: 'patch',
       guide: 'Applies one patch to several files (`*** Begin Patch` … `*** End Patch`; `*** Add File:`, `*** Update File:` '
         + 'with `@@` hunks of context, `+` and `-` lines, `*** Delete File:`) and returns `{ phase, cancelled, operations, affectedPaths }`. '
         + 'Every hunk is checked before anything applies; a rejected patch changes nothing. Once applying starts, operations run in order '
         + 'and stop at the first failure without rollback, so read `operations[].status` and re-read affected files before retrying. '
-        + 'Existing files must have been read first.' + (sandbox.escalationModes.length > 0 ? ' A call made from a program cannot escalate: omit `sandbox_permissions` and `justification`.' : ''),
+        + 'Existing files must have been read first.',
     },
     description: 'Create, update, delete, or move UTF-8 text files with one patch; '
       + 'prefer it over multiple edit calls when a change spans several files or separated regions.',

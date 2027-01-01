@@ -8,7 +8,8 @@
  */
 
 import type { ToolDefinition } from './index.ts'
-import { jsonSchemaToTs } from './ts-types.ts'
+import { isPlainJsonRecord } from './json-schema.ts'
+import { jsonSchemaToTs, projectBindingSchema } from './ts-types.ts'
 
 /** A relation the provider declares from one member to another reachable member. */
 export interface ToolNavigationRelation {
@@ -20,6 +21,10 @@ export interface ToolNavigationRelation {
 
 /** Provider-declared SDK metadata: where a tool lives, what it is for, and what it leads to. */
 export interface ToolNavigation {
+  /** Member key within the module. Defaults to the registered tool name. */
+  readonly name?: string
+  /** Short SDK-specific descriptions for existing input fields; types and requiredness stay canonical. */
+  readonly parameters?: Readonly<Record<string, string>>
   /** Dotted module path under `tools`; omitted uses the session's default for the tool, empty places the member at the root. */
   readonly module?: string
   /** One sentence on what the module is for; the first member to declare it wins. */
@@ -41,21 +46,22 @@ export interface NavigationEntry {
   readonly module: string
   /** Whether the full declaration is provided up front. */
   readonly resident: boolean
-  /** Whether the model may also call the tool directly; a direct call reads the description, not the guide. */
-  readonly native: boolean
+  /** A confined program owns escalation for all its nested calls. */
+  readonly confined: boolean
 }
 
 /** The three projections of one catalog. */
 export interface NavigationProjection {
   /** Trusted JavaScript run once in the guest before the program: installs `tools` and widens `inspect`. */
   readonly setup: string
-  /** Stable usage guidance plus the resident declarations of in-process tools. */
+  /** Usage, resident declarations and a directory of in-process modules. */
   readonly system: string
-  /** Module listing plus resident declarations of external providers; dynamic context, never a system instruction. */
+  /** External modules and their resident declarations remain runtime data. */
   readonly context: string
 }
 
 interface CatalogMember {
+  readonly binding: string
   readonly name: string
   readonly path: string
   readonly description: string
@@ -64,6 +70,7 @@ interface CatalogMember {
 }
 
 interface CatalogModule {
+  readonly segments: readonly string[]
   readonly path: string
   readonly overview: string
   readonly origin: string
@@ -73,8 +80,13 @@ interface CatalogModule {
 
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 
-/** The `tools.…` access path of a module or member. */
-function accessPath(module: string, name = ''): string {
+/**
+ * Format the SDK path used in declarations and call diagnostics.
+ * @param module - Dotted module name under `tools`.
+ * @param name - Optional member key.
+ * @returns A JavaScript access path with non-identifier keys quoted.
+ */
+export function accessPath(module: string, name = ''): string {
   return ['tools', ...module.split('.').filter(Boolean), ...name.length > 0 ? [name] : []]
     .map((part, index) => index === 0 || IDENTIFIER.test(part) ? `.${part}` : `[${JSON.stringify(part)}]`)
     .join('')
@@ -92,14 +104,27 @@ function typeText(schema: unknown): string {
 }
 
 /** `tools.files.read(args: {…}): Promise<string>` — the declaration a member is known by. */
-function signature(path: string, definition: ToolDefinition): string {
-  return `${path}(args: ${typeText(definition.parameters)}): Promise<${typeText(definition.output.schema)}>`
+function signature(path: string, { definition, confined }: NavigationEntry): string {
+  const { parameters } = projectBindingSchema(definition, confined)
+  const descriptions = definition.sdk?.parameters
+  let input = parameters
+  if (descriptions && isPlainJsonRecord(parameters.properties)) {
+    const properties = { ...parameters.properties }
+    for (const [key, description] of Object.entries(descriptions)) {
+      const field = properties[key]
+      if (isPlainJsonRecord(field)) properties[key] = { ...field, description }
+    }
+    input = { ...parameters, properties }
+  }
+  return `${path}(args: ${typeText(input)}): Promise<${typeText(definition.output.schema)}>`
 }
 
 /** Sort and deduplicate entries so the projection is independent of registration order. */
 function catalog(entries: readonly NavigationEntry[]): CatalogModule[] {
-  const paths = new Map(entries.map(entry => [entry.definition.name, accessPath(entry.module, entry.definition.name)]))
+  const paths = new Map(entries.map(({ module, definition }) =>
+    [definition.name, accessPath(module, definition.sdk?.name ?? definition.name)] as const))
   const reachable = new Set(paths.values())
+  if (reachable.size !== entries.length) throw new Error('SDK member name collision')
   // A relation names its target by tool name or by `module.member` access path.
   const byPath = new Map([...paths.values()].map(path => [path.replace(/^tools\./, ''), path] as const))
   const modules = new Map<string, { overviews: string[]; origin: string; external: boolean; members: CatalogMember[] }>()
@@ -109,18 +134,26 @@ function catalog(entries: readonly NavigationEntry[]): CatalogModule[] {
     const provider = definition.providerId ?? 'builtin'
     let group = modules.get(module)
     if (group === undefined) {
+      const parts = module.split('.')
+      for (let depth = 1; depth <= parts.length; depth++) {
+        const prefix = accessPath(parts.slice(0, depth).join('.'))
+        if (reachable.has(prefix)) throw new Error(`SDK module collision at ${prefix}`)
+      }
       group = { overviews: [], origin: provider, external: provider.startsWith('mcp:'), members: [] }
       modules.set(module, group)
     }
     group.overviews.push(line(definition.sdk?.overview))
+    if (provider.startsWith('mcp:')) {
+      group.external = true
+      group.origin = provider
+    }
     const path = paths.get(definition.name) as string
     group.members.push({
-      name: definition.name,
+      binding: definition.name,
+      name: definition.sdk?.name ?? definition.name,
       path,
-      // The text beside the declaration: the guide for a member a program
-      // reaches, the description for one the model may also call directly.
-      description: line(entry.native ? definition.description : definition.sdk?.guide ?? definition.description),
-      signature: signature(path, definition),
+      description: line(definition.sdk?.guide ?? definition.description),
+      signature: signature(path, entry),
       // A relation the session cannot reach — unregistered, disabled, or
       // misspelled — is dropped; the member stays usable on its own.
       relations: (definition.sdk?.relations ?? [])
@@ -129,6 +162,7 @@ function catalog(entries: readonly NavigationEntry[]): CatalogModule[] {
     })
   }
   return [...modules].sort(([a], [b]) => a.localeCompare(b)).map(([module, group]) => ({
+    segments: module.split('.').filter(Boolean),
     path: accessPath(module),
     overview: group.overviews.find(overview => overview.length > 0) ?? '',
     origin: group.origin,
@@ -175,12 +209,20 @@ const DESCRIBE = `function describe(node) {
 export function navigation(entries: readonly NavigationEntry[]): NavigationProjection {
   const modules = catalog(entries)
   const resident = residentNames(entries)
-  const declared = (module: CatalogModule): string[] => module.members.filter(member => resident.has(member.name)).map(declaration)
-  const system = [USAGE, ...modules.filter(module => !module.external).flatMap(declared)].join('\n\n')
-  const external = modules.filter(module => module.external).flatMap(declared)
-  const context = [
+  const declared = (module: CatalogModule): string[] => module.members.filter(member => resident.has(member.binding)).map(declaration)
+  const local = modules.filter(module => !module.external)
+  const listing = (module: CatalogModule): string => `- ${module.path}${module.overview.length > 0 ? ` — ${module.overview}` : ''}`
+  const directory = [
+    '## Tool directory',
+    'When a module matches the task, inspect it for available functions and their input and output types.',
+    ...local.map(listing),
+  ].join('\n')
+  const system = [USAGE, ...local.flatMap(declared), ...local.length > 0 ? [directory] : []].join('\n\n')
+  const providers = modules.filter(module => module.external)
+  const external = providers.flatMap(declared)
+  const context = providers.length === 0 ? '' : [
     '### Tool modules available through `tools`',
-    ...modules.map(module => `- ${module.path}${module.overview.length > 0 ? ` — ${module.overview}` : ''}${module.external ? ` (${module.origin})` : ''}`),
+    ...providers.map(module => `${listing(module)} (${module.origin})`),
     ...external.length > 0 ? ['External tools declared up front:', ...external] : [],
   ].join('\n')
   const setup = `(() => {
@@ -193,10 +235,10 @@ export function navigation(entries: readonly NavigationEntry[]): NavigationProje
   set(tools, '__sdk', { kind: 'root', catalog });
   for (const module of catalog) {
     let node = tools;
-    for (const part of module.path.split('.').slice(1)) { if (!Object.hasOwn(node, part)) set(node, part, {}); node = node[part]; }
+    for (const part of module.segments) { if (!Object.hasOwn(node, part)) set(node, part, {}); node = node[part]; }
     set(node, '__sdk', { kind: 'module', module });
     for (const member of module.members) {
-      const fn = bindings?.[member.name];
+      const fn = bindings?.[member.binding];
       if (typeof fn !== 'function') continue;
       Object.defineProperty(fn, '__sdk', { value: { kind: 'member', module, member }, configurable: true });
       set(node, member.name, fn);

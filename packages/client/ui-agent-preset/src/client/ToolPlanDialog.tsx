@@ -50,7 +50,7 @@ export type ToolPlanDialogProps =
   & PropsLocale<'settings.agentPreset'>
   & InjectFace<ToolPlanInjected>
 
-/** What a member's select offers: the three modes, with the resident one also as a direct call. */
+/** What a member's select offers: the three modes, with a direct-only option for residents. */
 const REACH = {
   disabled: 'planReach_disabled', demand: 'planReach_demand', resident: 'planReach_resident', 'resident-native': 'planReach_native',
 } as const
@@ -228,7 +228,7 @@ function ToolPlanEditor(props: ToolPlanEditorProps) {
         {modules.map(group => (
           <section key={group.module} className={css.module} data-tool-plan-module={group.module}>
             <header className={css.moduleHeader}>
-              <span className={css.moduleName}>{group.module === '' ? t('planRootModule') : `hv.${group.module}`}</span>
+              <span className={css.moduleName}>{group.module === '' ? t('planRootModule') : `tools.${group.module}`}</span>
               {group.members.some(member => overridden.has(member.id)) ? (
                 <Button variant="ghost" size="sm" onClick={() => { void resetModule(group.module) }}>
                   {t('planResetModule')}

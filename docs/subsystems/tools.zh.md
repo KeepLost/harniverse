@@ -80,7 +80,9 @@ interface ToolDefinition extends ToolSchema {
   readonly providerId?: string
   /** Stable operation identity inside the provider (an MCP server's original tool name). */
   readonly operationId?: string
-  /** SDK navigation metadata: module path, overview, examples, and declared relations. */
+  /** The default is append-only. Replacing earlier conversation content requires a direct call. */
+  readonly history?: 'rewrite'
+  /** SDK navigation metadata: module path, member name, overview, guide and relations. */
   readonly sdk?: ToolNavigation
   /**
    * Pure synchronous classifier for overlap with sibling tool calls. Only
@@ -510,7 +512,7 @@ type ObjectJsonSchema = JsonSchemaNode & { type: 'object' }
 
 ## 会话工具方案与 `tools` SDK
 
-组合声明模板（`presentPlans`）；会话把一份模板复制为自己的选择，注册表在每个入口执行该选择。成员设置决定一个会话如何到达一个工具；`native` 标志额外接受直接调用。`navigation` 把启用的工具从一个有序目录投影为 `tools` SDK。声明旁边的文本：程序到达的成员用提供方的 `sdk.guide`，也接受直接调用的成员用 description；未声明 guide 的工具保留 description。插件注册的 `tool:*` 段落是为直接调用写的，方案会话只在点名的工具为 native 时保留它。见[工具方案 Agent Note](../../.agents/notes/implemented/architecture/2026-12-31-session-tool-plans-and-restricted-ptc.md)。
+组合用 `presentPlans` 声明模板。会话复制一份选择，注册表在每个调用入口执行它。`native` 成员只接受直调，声明 `history: 'rewrite'` 的工具只能选 Native 或禁用。其余启用的成员经 `navigation` 投影到 `tools`，按 `sdk.module` 和 `sdk.name` 寻址。内置模块目录及常驻函数声明进入系统提示词，外部模块信息保留在运行时上下文。详见[工具注册表](../../packages/core/tools/README.md)。
 
 ```ts type-equiv
 /** A reusable selection a composition offers; a session copies one at import and edits its own copy. */
@@ -530,7 +532,7 @@ interface ToolPlanTemplate {
   readonly resident?: readonly string[]
   /** Members reached through the SDK after navigation. */
   readonly demand?: readonly string[]
-  /** Members declared up front that also accept direct calls. */
+  /** Members declared up front for direct calls only, outside the SDK. */
   readonly native?: readonly string[]
 }
 ```
@@ -606,14 +608,18 @@ interface NavigationEntry {
   readonly module: string
   /** Whether the full declaration is provided up front. */
   readonly resident: boolean
-  /** Whether the model may also call the tool directly; a direct call reads the description, not the guide. */
-  readonly native: boolean
+  /** A confined program owns escalation for all its nested calls. */
+  readonly confined: boolean
 }
 ```
 
 ```ts type-equiv
 /** Provider-declared SDK metadata: where a tool lives, what it is for, and what it leads to. */
 interface ToolNavigation {
+  /** Member key within the module. Defaults to the registered tool name. */
+  readonly name?: string
+  /** Short SDK-specific descriptions for existing input fields; types and requiredness stay canonical. */
+  readonly parameters?: Readonly<Record<string, string>>
   /** Dotted module path under `tools`; omitted uses the session's default for the tool, empty places the member at the root. */
   readonly module?: string
   /** One sentence on what the module is for; the first member to declare it wins. */
@@ -763,8 +769,7 @@ plans(scope?: ScopeKey): readonly ToolPlanTemplate[] | undefined
 
 /**
  * The enabled, registered tools of one planned agent as the SDK presents
- * them, in selection order. A member the SDK alone reaches shows its guide;
- * one the model may also call directly shows its description.
+ * them, in selection order. Direct-only members have no SDK binding.
  * @param agent - the agent whose selection to project.
  * @returns one entry per enabled registered member; empty without a plan.
  */
@@ -931,7 +936,7 @@ async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>
 
 Types: [Agent](core.md) · [ScopeKey](scope.md)
 
-Source: [`packages/core/tools/src/index.ts:915`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:917`](../../packages/core/tools/src/index.ts)
 
 <a id="mcpmanagement-events"></a>
 

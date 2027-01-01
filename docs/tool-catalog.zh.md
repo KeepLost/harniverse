@@ -35,7 +35,7 @@
 | `@deepseek-ai/dsh-queue/tool` | `queue_history`、`queue_publish`、`queue_subscription`、`queue_topic` | `ctx.tools`、`ctx.queue (web-app bundle)` | `tool/call`、`tool/result`、`queue topics, messages, and the calling session's subscriptions` | - | 与 dsh-tool-scheduler 一样按 preset 装配：queue 服务留在 host 平面，由这一行决定 agent 是否可见。订阅只属于调用会话。 |
 | `@deepseek-ai/dsh-tool-lsp` | `lsp` | `ctx.tools`、`ctx.lsp`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，因此其模型可见 schema 在更换提供方时保持稳定。运行时要求已注册提供方，例如 `@deepseek-ai/dsh-lsp-stdio`；如果没有提供方，查询会返回结构化 `LSP_UNAVAILABLE` 错误，而不会改变 schema。 |
 | `@deepseek-ai/dsh-tool-ralph` | `ralph` | `ctx.tools`、`ctx.workflowEngine`、`ctx.subagents`、`ctx.systemPrompt`、`a calling Agent (exec.agent parents every fresh round)` | `tool/call`、`tool/result`、`workflow and child session events during execution` | - | 固定的前台工作流会在每个 Round 启动一个全新的结构化子级；模型只能选择不可变目标和可选的 Round 上限。 |
-| `@deepseek-ai/dsh-tool-compaction` | `context_compact` | `ctx.tools`、`ctx.compaction`、`a direct calling Agent` | `tool/call`、`compaction/* on success`、`tool/result` | - | direct 模型调用要求已配置的压缩 provider 在保留近期上下文的同时压缩一个安全的较早前缀。nested transport dispatch 会被拒绝，但在运行于工具方案上的会话中除外：它会排队，在下一次模型请求之前运行，并在那时注入报告。显式 `from`/`to` 跨度以 1 起算位置指名要压缩的消息，边界吸附保持工具调用配对，结果回报保留上下文规模。 |
+| `@deepseek-ai/dsh-tool-compaction` | `context_compact` | `ctx.tools`、`ctx.compaction`、`a direct calling Agent` | `tool/call`、`compaction/* on success`、`tool/result` | - | 模型直调时，已配置的压缩提供方会保留近期上下文并压缩较早历史。嵌套调用一律拒绝，包括使用工具方案的程序。显式 `from`/`to` 跨度以 1 起算位置指名要压缩的消息，边界吸附保持工具调用配对，结果回报保留上下文规模。 |
 | `@deepseek-ai/dsh-tool-compaction-history` | `compaction_history_inspect` | `ctx.tools`、`ctx.systemPrompt`、`ctx.compactionHistory`、`a calling Agent for Session identity` | `tool/call`、`tool/result` | - | 随附工具只搜索调用方 live Session 中已提交的 summary checkpoint。展开输出把恢复历史视为不可信内容，并应用配置的深度与确定性 token 估算 cap。 |
 | `@deepseek-ai/dsh-tool-result-artifacts` | `artifact_read` | `ctx.tools`、`ctx.spillStore` | `tool/call`、`tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-skill` | `skill` | `ctx.tools`、`ctx.agents`、`ctx.skills` | `tool/call`、`tool/result`、`user/message replacement catalogs via agent.inject()` | - | - |
@@ -1621,7 +1621,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 
 ### `context_compact`
 
-在保留近期上下文的同时压缩较早会话历史，把被压缩的消息替换为一份摘要。在不再需要先前上下文细节后使用。不带 from 和 to 时由策略保留最近的尾部并压缩其前的全部内容；先传 outline: true 可自行选择跨度。
+不再需要细节时，把较早的会话历史压缩为摘要。在程序外直接调用。省略 from 和 to 时自动保留近期历史；自行选择范围前先请求提纲。
 
 ```json
 {
@@ -1649,7 +1649,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 
 来源：[`packages/compaction/tool-compaction/src/index.ts`](../packages/compaction/tool-compaction/src/index.ts)
 
-direct 模型调用要求已配置的压缩 provider 在保留近期上下文的同时压缩一个安全的较早前缀。nested transport dispatch 会被拒绝，但在运行于工具方案上的会话中除外：它会排队，在下一次模型请求之前运行，并在那时注入报告。显式 `from`/`to` 跨度以 1 起算位置指名要压缩的消息，边界吸附保持工具调用配对，结果回报保留上下文规模。 `outline: true` 不压缩任何内容：它按开头消息列出可压缩位置，结果回报实际压缩的位置区间。
+模型直调时，已配置的压缩提供方会保留近期上下文并压缩较早历史。嵌套调用一律拒绝，包括使用工具方案的程序。显式 `from`/`to` 跨度以 1 起算位置指名要压缩的消息，边界吸附保持工具调用配对，结果回报保留上下文规模。 `outline: true` 不压缩任何内容：它按开头消息列出可压缩位置，结果回报实际压缩的位置区间。
 
 <a id="deepseek-aidsh-tool-compaction-history"></a>
 

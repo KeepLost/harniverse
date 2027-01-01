@@ -49,7 +49,7 @@ async function root(mode = 'future'): Promise<string> {
   await mkdir(join(dir, 'future'))
   const row = (tool: string): string => `- id: tool-${tool}\n  name: ${JSON.stringify(PLUGIN)}\n  config:\n    tool: ${tool}\n`
   await writeFile(join(dir, 'future', 'agent.cordis.yml'), [
-    row('read'), row('write'), row('later'),
+    row('read'), row('write'), row('later'), row('context_compact'),
     `- id: tool-presentation\n  name: cordis:presentation\n  config:\n    mode: ${mode}\n`,
   ].join(''))
   await writeFile(join(dir, 'future', 'preset.yml'), 'name: Future\n')
@@ -108,7 +108,7 @@ describe('the future presentation', () => {
     // `read` and `write` are resident members of the template; `later` is a
     // tool the template never named, so the session did not inherit it.
     expect(ctx.tools.selection(agent)).toMatchObject({ revision: 1, template: 'development' })
-    expect(names(ctx, agent)).toEqual(['read', RUN_CODE_NAME, 'write'])
+    expect(names(ctx, agent)).toEqual(['context_compact', 'read', RUN_CODE_NAME, 'write'])
     // The header reads the plan's identity from the log, so it stays right for a cold session too.
     expect(ctx.sessionProjections.snapshot(agent.session).values.toolPlan).toEqual({ template: 'development', revision: 1 })
     const { revision, catalog } = ctx.tools.toolPlan(agent)!
@@ -124,9 +124,12 @@ describe('the future presentation', () => {
     ctx.emit('session/event', agent.session, { seq: 99, time: 0, type: 'turn/start', data: { turn: 1 } })
     expect(ctx.sessionProjections.snapshot(agent.session).values.toolPlan).toEqual({ template: 'development', revision: 2 })
     const assembly = await ctx.systemPrompt.assemble({ scope: agent })
-    expect(assembly.tools.map(tool => tool.name)).toEqual([RUN_CODE_NAME])
+    expect(assembly.tools.map(tool => tool.name)).toEqual(['context_compact', RUN_CODE_NAME])
+    expect(ctx.tools.entries(agent).map(entry => entry.definition.name)).not.toContain('context_compact')
+    expect(await call(ctx, agent, 'context_compact')).toBe('ok:context_compact')
     expect(assembly.sections.find(section => section.name === 'tools:sdk')?.text).toContain('`tools.files.read(')
-    expect(assembly.contexts.find(context => context.name === 'tools:sdk-navigation')?.text).toContain('- tools.files')
+    expect(assembly.sections.find(section => section.name === 'tools:sdk')?.text).toContain('- tools.files')
+    expect(assembly.contexts.find(context => context.name === 'tools:sdk-navigation')?.text).toBe('')
     expect(await call(ctx, agent, 'later')).toMatch(/^error:Error: unknown tool "later"/)
     // The plan reaches `read` through the SDK only: a direct call names the route.
     expect(await call(ctx, agent, 'read')).toMatch(/^error:.*inside a `run_code` program/)

@@ -26,7 +26,7 @@ export interface ToolPlanTemplate {
   readonly resident?: readonly string[]
   /** Members reached through the SDK after navigation. */
   readonly demand?: readonly string[]
-  /** Members declared up front that also accept direct calls. */
+  /** Members declared up front for direct calls only, outside the SDK. */
   readonly native?: readonly string[]
 }
 
@@ -36,7 +36,7 @@ export interface ToolPlanMember {
   readonly name: string
   /** How the session reaches the tool. */
   readonly mode: ToolMemberMode
-  /** Whether a direct call is accepted in addition to the SDK path. */
+  /** Whether the member is direct-only instead of an SDK function. */
   readonly native: boolean
 }
 

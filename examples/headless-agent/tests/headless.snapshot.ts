@@ -364,7 +364,7 @@ describe('headless stream-json snapshots', () => {
     expect(result.stderr).toBe('')
   }, PRODUCT_PROFILE_PROCESS_TIMEOUT_MS + 15_000)
 
-  it('starts the product headless run on --tool-plan development, whose tools reach the model through the SDK only', async () => {
+  it('starts the product headless run on --tool-plan development with separate SDK and compaction calls', async () => {
     let persisted = ''
     const result = await runLoaderSmoke({
       label: 'product headless tool plan',
@@ -390,6 +390,7 @@ describe('headless stream-json snapshots', () => {
     expect(members.length).toBeGreaterThan(0)
     expect(members.find(member => member.id === 'bash')).toMatchObject({ mode: 'resident', module: 'shell' })
     expect(members.find(member => member.id === 'read')).toMatchObject({ mode: 'resident', module: 'files' })
+    expect(members.find(member => member.id === 'context_compact')).toMatchObject({ mode: 'resident', native: true })
     // The keyless adapter names `bash` as a direct call; the plan reaches it
     // through the SDK only, so the call is refused and the turn completes on the refusal.
     expect(rows.filter(row => row.type === 'tool_call' || row.type === 'tool_result')).toEqual([
@@ -397,10 +398,13 @@ describe('headless stream-json snapshots', () => {
       { type: 'tool_result', id: 'cli-smoke-call', status: 'error', code: 'UNKNOWN_TOOL' },
     ])
     expect(rows.at(-1)).toMatchObject({ type: 'final', reason: { kind: 'completed' } })
-    // The session records the plan it copied, and the request carried no `bash` schema: only the transport.
+    // The session records both the selection and the actual model-facing paths.
     expect(persisted).toContain('"type":"tools/plan"')
     expect(persisted).toContain('"template":"development"')
     expect(persisted).toContain('"name":"run_code"')
+    expect(persisted).toContain('tools.shell.bash(')
+    expect(persisted).not.toContain('tools.compaction.context_compact')
+    expect(persisted).not.toContain('tools.jobs.job_output')
     expect(persisted).not.toContain('"name":"bash","description"')
     expect(result.stderr).toBe('')
   }, PRODUCT_PROFILE_PROCESS_TIMEOUT_MS + 15_000)

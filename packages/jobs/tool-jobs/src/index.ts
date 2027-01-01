@@ -348,8 +348,8 @@ export function apply(ctx: Context, config: Config): void {
   ctx.tools.register(defineTool({
     name: 'job_output',
     sdk: {
-      module: 'jobs',
-      overview: 'Background jobs started by the shell and terminal tools',
+      module: 'jobs', name: 'output',
+      overview: 'For background commands, list jobs, collect output by job ID or stop a running job.',
       guide: "Returns `{ text, job }`: the job's output since the previous read, and its status. "
         + 'Non-blocking unless `wait: true`, which blocks up to `timeout_ms` (30000 ms by default); '
         + 'a wait that ends first returns with the job still `running` and leaves it alive, so wait again or pass a larger `timeout_ms` instead of polling. '
@@ -426,7 +426,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.tools.register(defineTool({
     name: 'job_list',
     sdk: {
-      module: 'jobs',
+      module: 'jobs', name: 'list',
       guide: 'Returns the shell and terminal background jobs of this session, running and finished, as `{ id, kind, label, status }` records.',
     },
     description: 'List your shell and terminal background jobs (running and finished) with their ids, kinds, and statuses. Subagent Sessions are managed separately and do not appear here.',
@@ -453,7 +453,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.tools.register(defineTool({
     name: 'job_kill',
     sdk: {
-      module: 'jobs',
+      module: 'jobs', name: 'kill',
       guide: 'Requests cancellation of a running job and returns `{ outcome, job }` at once; the job settles as killed once its work stops.',
     },
     description: 'Request cancellation of a running shell or terminal background job by job id. Subagent Sessions are managed separately and must not be passed here. Returns immediately; the job settles as killed once its work actually stops.',

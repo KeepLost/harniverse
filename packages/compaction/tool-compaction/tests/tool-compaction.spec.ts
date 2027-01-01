@@ -23,7 +23,6 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
-import type { ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import * as toolCompaction from '@deepseek-ai/dsh-tool-compaction'
 
@@ -88,7 +87,7 @@ describe('context_compact', () => {
 
     expect(test.ctx.tools.schemas({ session: test.agent.session })).toContainEqual({
       name: 'context_compact',
-      description: 'Compact older conversation history while retaining recent context, replacing the compacted messages with a summary. Use after detailed prior context is no longer needed. Without from and to, policy keeps a recent tail and compacts everything before it; pass outline: true first to choose a span yourself. From inside a program the request is accepted now and runs before the next model request; its report arrives then.',
+      description: 'Compact older conversation history into a summary when the details are no longer needed. Call this tool directly, outside any program. Omit from and to to retain a recent tail automatically, or request an outline before choosing a span.',
       parameters: {
         type: 'object',
         properties: {
@@ -751,83 +750,21 @@ describe('context_compact from inside a program', () => {
     return { ...test, agent, inner, boundary, inject }
   }
 
-  it('refuses inside a program outside a tool plan, and on one queues each request for the next request boundary', async () => {
-    const legacy = await setup()
-    const refused = await legacy.ctx.tools.execute({
-      signal: new AbortController().signal, callId: CallId('legacy'), name: 'context_compact', arguments: { reason: 'x' }, agent: legacy.agent,
-      parent: Symbol('outer') as ToolExecutionToken,
-    })
-    const refusal = refused.content[0]
-    expect(refusal?.type).toBe('text')
-    expect((refusal?.type === 'text' ? refusal.text : '').includes('cannot run inside another tool')).toBe(true)
-    expect(legacy.compact.compactIfNeeded).not.toHaveBeenCalled()
+  it('refuses live nested calls before execution and cannot defer a rewrite to the next request', async () => {
     const { ctx, agent, inner, boundary, compact, inject } = await planned()
     for (const callId of ['a', 'b']) {
       await ctx.tools.execute({ signal: new AbortController().signal, callId: CallId(callId), name: 'composite', arguments: {}, agent })
     }
-    expect(inner.map(entry => entry.text)).toEqual([
-      'Compaction requested. It runs before the next model request; the report arrives with that request.',
-      'Compaction requested. It runs before the next model request; the report arrives with that request.',
-    ])
+    expect(inner.map(entry => entry.text)).toEqual([expect.stringContaining('unknown tool'), expect.stringContaining('unknown tool')])
+    await boundary()
     expect(compact.compactIfNeeded).not.toHaveBeenCalled()
-    await boundary()
-    expect(compact.compactIfNeeded).toHaveBeenCalledTimes(2)
-    expect(inject).toHaveBeenCalledTimes(2)
-    const notice = inject.mock.calls[0]?.[0]
-    expect(notice?.source).toEqual({ kind: 'plugin', plugin: 'tool-compaction' })
-    expect(notice?.content[0]).toMatchObject({ type: 'text', text: '<system-reminder>\ncontext_compact: Compacted 4 older history items (~321 tokens) while retaining recent context.\n</system-reminder>' })
-    await boundary()
-    expect(compact.compactIfNeeded).toHaveBeenCalledTimes(2)
-  })
-
-  it('runs a queued span through compactRegion and reports a failed request to the model', async () => {
-    const { ctx, agent, boundary, compact, inject, inner } = await planned()
-    for (let turn = 1; turn <= 3; turn += 1) {
-      agent.session.append('turn/start', { turn })
-      agent.session.append('user/message', createUserMessage({
-        content: [{ type: 'text', text: `closed user ${turn}` }],
-        source: { kind: 'user' },
-      }), { surfaceOp: 'append' })
-      agent.session.append('turn/end', { turn, reason: { kind: 'completed' } })
-    }
-    agent.session.append('turn/start', { turn: 4 })
-    await ctx.tools.execute({
-      signal: new AbortController().signal, callId: CallId('span'), name: 'composite', arguments: { reason: 'early scratch work', from: 2, to: 3 }, agent,
-    })
-    compact.compactIfNeeded.mockRejectedValueOnce(new Error('engine offline'))
-    // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- a non-Error failure is the subject
-    compact.compactIfNeeded.mockRejectedValueOnce('plain text')
-    await ctx.tools.execute({ signal: new AbortController().signal, callId: CallId('whole'), name: 'composite', arguments: {}, agent })
-    await ctx.tools.execute({ signal: new AbortController().signal, callId: CallId('whole-2'), name: 'composite', arguments: {}, agent })
-    expect(inner).toHaveLength(3)
-    expect(compact.compactRegionMock).not.toHaveBeenCalled()
-    await boundary()
-    expect(compact.compactRegionMock).toHaveBeenCalledWith(expect.any(Number), expect.any(Number), agent, expect.anything())
-    const reports = inject.mock.calls.map((call) => {
-      const block = call[0]?.content[0]
-      return block?.type === 'text' ? block.text : ''
-    })
-    expect(reports).toHaveLength(3)
-    expect(reports[0]).toContain('Compacted positions 2–3 (4 history items, ~321 tokens)')
-    expect(reports[1]).toContain('Compaction request failed: engine offline')
-    // A rejection that is not an Error is reported by its text form.
-    expect(reports[2]).toContain('Compaction request failed: plain text')
-    await boundary()
-    expect(inject).toHaveBeenCalledTimes(3)
-  })
-
-  it('propagates an abort that lands while a queued request runs', async () => {
-    const { ctx, agent, compact, inject } = await planned()
-    const controller = new AbortController()
-    compact.compactIfNeeded.mockImplementationOnce(() => {
-      controller.abort(new Error('user stopped'))
-      // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- a non-Error failure is the subject
-      return Promise.reject('aborted')
-    })
-    await ctx.tools.execute({ signal: new AbortController().signal, callId: CallId('composite'), name: 'composite', arguments: {}, agent })
-    await expect(ctx.waterfall(
-      'agent/request', { agent, turn: 1, step: 1, signal: controller.signal }, () => Promise.resolve({ provider: 'p', model: 'm' } as never),
-    )).rejects.toThrow('aborted')
     expect(inject).not.toHaveBeenCalled()
+    expect(ctx.tools.entries(agent)).toEqual([])
+    const { revision, catalog } = ctx.tools.toolPlan(agent)!
+    const draft = { revision, catalog, template: '', changeId: 'unsafe', overrides: [{ id: 'context_compact', mode: 'demand' as const, native: false }] }
+    expect(() => ctx.tools.toolPlan(agent, draft)).toThrow(/Native/)
+    expect(() => ctx.tools.applyToolPlan(agent, draft)).toThrow(/Native/)
+    expect(ctx.tools.selection(agent)?.revision).toBe(revision)
+    expect(ctx.tools.applyToolPlan(agent, { ...draft, overrides: [{ id: 'context_compact', mode: 'disabled', native: false }] }).revision).toBe(revision + 1)
   })
 })

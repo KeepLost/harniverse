@@ -331,7 +331,10 @@ export function apply(ctx: Context, config: Config): void {
   ctx.systemPrompt.section({ name: `tool:${relationToolName}`, order: 119, tools: [relationToolName], text: RELATION_POLICY(relationToolName) })
   ctx.tools.register(defineTool({
     name: topologyToolName,
-    sdk: { module: 'network' },
+    sdk: {
+      module: 'network', name: topologyToolName === 'network_topology' ? 'topology' : topologyToolName,
+      overview: 'For work across instances, inspect the topology, manage relations, exchange messages or transfer files.',
+    },
     description: TOPOLOGY_DESCRIPTION,
     parameters: {
       nodeId: { type: 'string', description: 'Read this node and everything attached under it; omit for the whole tree.' },
@@ -390,7 +393,7 @@ export function apply(ctx: Context, config: Config): void {
   }))
   ctx.tools.register(defineTool({
     name: relationToolName,
-    sdk: { module: 'network' },
+    sdk: { module: 'network', name: relationToolName === 'network_relation' ? 'relation' : relationToolName },
     description: RELATION_DESCRIPTION,
     parameters: {
       operation: { type: 'string', required: true, enum: [...RELATION_OPERATIONS], description: 'The relation operation to submit.' },

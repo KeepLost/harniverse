@@ -271,7 +271,10 @@ export function apply(ctx: Context, config: Config): void {
   ctx.systemPrompt.section({ name: `tool:${toolName}`, order: POLICY_ORDER, tools: [toolName], text: policyOf(toolName) })
   ctx.tools.register(defineTool({
     name: toolName,
-    sdk: { module: 'network' },
+    sdk: {
+      module: 'network', name: toolName === 'network_transfer' ? 'transfer' : toolName,
+      overview: 'To move a file between instances, request a transfer and check its status.',
+    },
     description: DESCRIPTION,
     parameters: {
       operation: { type: 'string', required: true, enum: [...TRANSFER_OPERATIONS], description: 'The transfer operation to submit.' },

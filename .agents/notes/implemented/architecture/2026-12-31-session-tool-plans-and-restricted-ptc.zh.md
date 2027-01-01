@@ -26,7 +26,7 @@ Status: implemented
 
 **JSON Schema 的展示投影。** `jsonSchemaToTs` 对受限子集的渲染与此前完全一致，现在也渲染子集之外含义明确的构造——类型数组、`anyOf`、标准注解，以及在三种已知方言下的 `$schema`/`$id`/`$comment`/`$defs` 声明——而引用、`allOf`、外来关键字、与类型矛盾的字面量、或与 `type` 并列的联合，变成带位置的 `unknown /* see original schema <pointer> */`，不影响的同级属性保持完整。注册输出 schema 的校验不变；这只是展示。
 
-**控制请求。** 重构对话的工具无法在请求它的程序内部运行。在处于方案上的会话中，从程序里调用 `context_compact` 会校验参数、为每次调用排入一个请求，并答复该请求将在下一次模型请求之前运行；`agent/request` 监听器在该边界清空队列，并为每个请求注入一条持久报告，失败也包含在内。在工具方案之外，嵌套调用保持拒绝，直接调用仍像以前一样立即运行。方案禁用了 `todo_write` 的会话永远不会因未完成的清单而自动续跑。
+**控制请求。** [程序历史边界](2027-01-02-program-history-boundary.md)取代排队方案。`context_compact` 只接受直调。禁用 `todo_write` 的方案不会因未完成的清单自动续跑。
 
 **预设。** `preset.yml` 可以命名 `extends`；基础预设的文件被挂载，扩展预设自己的每一条完整行替换同 id 的基础行，或插入到基础行之后。`future` 预设扩展 `standard`，并以 `future` 模式加入 `tool-presentation` 行；该行声明出厂模板（`development`）、安装投影、维护 `toolPlan` 会话投影（从 `tools/plan` 记录读取的模板与已提交修订号），并把方案作为创建选项 `toolPlan` 提供。模板是本包的 `./plans` 数据入口（`PLAN_TEMPLATES`），而不是插件入口上的值，因为 Headless 组合通过 `--tool-plan` 提供同一份模板而不挂载该行；运行器为这一个 Agent 的作用域声明模板并复制指定的那份，且拒绝该参数与 `--session-id` 同时出现。每个出厂工具用 `sdk.module` 声明自己的 SDK 模块（`defineTool` 透传该选项）；未声明的工具位于 `tools` 根下，不再有按名字查的默认表。`standard`、`code`、`cordis`、`minimal`、`orchestrator` 与 `acp` 继续为已经运行在其上的会话挂载。
 
@@ -60,4 +60,4 @@ Status: implemented
 
 `future` 预设是可选的：没有任何默认被切换。Web 方案编辑器、Headless 方案选择以及 16,000 轮长会话作业（121 MB 日志，即事故形态，在独立 runner 上沿用同一 3 秒发送预算）已交付；验收矩阵中逐包拆分工具注册与会话行为以及 HMR 残留检查的条目没有交付。它们仍是把新会话切换到 `future`、以及日后移除 `standard`、`code` 与 `cordis` 的破坏性变更的前提条件。除 `chat` 外的每个模板都要求 `future` 会话具备 `@deepseek-ai/dsh-ptc-runtime-node`。外部 MCP 工具在方案上只能通过 SDK 到达；提供方未声明 SDK 模块的成员位于 `tools` 根下。
 
-验证：`core/tools` 覆盖审批前的失败关闭路径、伪造的嵌套调用、复制后的模板不受后续编辑影响、重新绑定与方案更改后的过期审批、不发布的预览、幂等提交、修订与目录冲突、分叉恢复，以及导航投影的顺序、常驻划分与外部来源。`agent-tool-presentation` 通过 Loader 启动真实组合，`future` 预设与旧预设并存：默认方案、声明的选项、零工具的 chat 方案、无运行时时拒绝创建，以及旧预设不受影响。`ptc-runtime-node` 运行真实 QuickJS 客户，覆盖隔离、引导导航、状态重置、内存释放、包含审批等待与忙循环的截止时间、中止后无迟到派发，以及并发 worker 的销毁。`mcp-client` 覆盖真实 stdio 服务器上的 draft-07 `$schema` 契约、无碰撞别名、过期定义与提供方身份；`agent-presets` 覆盖带嵌套覆盖的 `extends`、基础文件编辑后的代刷新与断裂的链；`tool-compaction` 覆盖排队的控制请求及其报告；`jobs` 覆盖跨注册表生命周期的过期与越权引用。
+验证：`core/tools` 覆盖审批前的失败关闭路径、伪造的嵌套调用、复制后的模板不受后续编辑影响、重新绑定与方案更改后的过期审批、不发布的预览、幂等提交、修订与目录冲突、分叉恢复，以及导航投影的顺序、常驻划分与外部来源。`agent-tool-presentation` 通过 Loader 启动真实组合，`future` 预设与旧预设并存：默认方案、声明的选项、零工具的 chat 方案、无运行时时拒绝创建，以及旧预设不受影响。`ptc-runtime-node` 运行真实 QuickJS 客户，覆盖隔离、引导导航、状态重置、内存释放、包含审批等待与忙循环的截止时间、中止后无迟到派发，以及并发 worker 的销毁。`mcp-client` 覆盖真实 stdio 服务器上的 draft-07 `$schema` 契约、无碰撞别名、过期定义与提供方身份；`agent-presets` 覆盖带嵌套覆盖的 `extends`、基础文件编辑后的代刷新与断裂的链；`tool-compaction` 覆盖拒绝嵌套改写历史；`jobs` 覆盖跨注册表生命周期的过期与越权引用。

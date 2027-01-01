@@ -198,7 +198,7 @@ export class ToolPlanController {
    * Change how one member is reached; a member listed as disabled can be enabled from here.
    * @param id - the member's registered tool name.
    * @param mode - how the session reaches it from now on.
-   * @param native - whether a direct call is accepted too; ignored for a disabled member.
+   * @param native - whether the tool accepts direct calls only; ignored for a disabled member.
    */
   async setMember(id: string, mode: ToolPlanMemberMode, native: boolean): Promise<void> {
     const { overrides } = this.store.getSnapshot()

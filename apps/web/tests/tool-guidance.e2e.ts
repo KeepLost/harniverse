@@ -56,23 +56,30 @@ describe('web e2e: tool guidance follows the tool plan', () => {
 
   it('presents a planned session through declarations and guides only, carrying the rest for inspect', async () => {
     const assembly = await promptFor('development', 'future', 'development')
-    // No member of the shipped plan takes direct calls, so no direct-call guidance reaches the request.
+    expect(assembly.tools.map(tool => tool.name).sort()).toEqual(['context_compact', 'run_code'])
     expect(toolSections(assembly)).toEqual([])
     const sdk = assembly.sections.find(section => section.name === 'tools:sdk')?.text ?? ''
     expect(sdk).toContain('Call a tool as `await tools.<module>.<member>(args)`')
-    for (const declaration of ['`tools.files.read(', '`tools.shell.bash(', '`tools.jobs.job_output(', '`tools.todo.todo_write(']) expect(sdk).toContain(declaration)
+    for (const declaration of ['`tools.files.read(', '`tools.shell.bash(', '`tools.jobs.output(', '`tools.todo.write(']) expect(sdk).toContain(declaration)
     expect(sdk).toContain(READ_GUIDE)
     expect(sdk).toContain('wait again or pass a larger `timeout_ms` instead of polling')
     expect(sdk).toContain('check `exitCode` before building on a result')
-    expect(sdk).toContain('a call made from a program cannot escalate')
+    expect(sdk).not.toMatch(/sandbox_permissions|justification\?:|context_compact/)
+    expect(sdk).toContain('## Tool directory')
+    expect(sdk).toContain('tools.sessions — For decisions in other conversations')
+    expect(sdk).toContain('tools.subagents — To delegate independent work')
+    expect(sdk).toContain('tools.subagents.profiles — For repeat delegations')
     // The one section left that speaks of reading a file names no tool the model cannot call.
     expect(assembly.sections.find(section => section.name === 'context:file-reference')?.text).toContain('Read such a file when its contents are needed')
     expect(sdk).not.toContain('Use the read tool')
-    // On-demand members stay out of the request until `inspect` lists them, and nothing in the plan takes direct calls.
+    // On-demand signatures stay out of the request until inspection.
     expect(sdk).not.toContain('web_search')
     const agent = scaffold.ctx.agents.get(SessionId('tool-guidance-development'))!
     const entries = scaffold.ctx.tools.entries(agent)
     expect(entries.filter(entry => !entry.resident).map(entry => entry.definition.name)).toContain('web_search')
-    expect(entries.some(entry => entry.native)).toBe(false)
+    expect(entries.some(entry => entry.definition.name === 'context_compact')).toBe(false)
+    const paths = entries.map(({ module, definition }) => `${module}.${definition.sdk?.name ?? definition.name}`)
+    expect(paths).toEqual(expect.arrayContaining(['goals.create', 'goals.get', 'goals.update', 'subagents.launch', 'subagents.profiles.define']))
+    expect(new Set(paths).size).toBe(paths.length)
   })
 })

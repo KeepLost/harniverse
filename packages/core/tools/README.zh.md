@@ -33,13 +33,13 @@ tools:
 
 ### 会话工具方案与 `tools` SDK
 
-组合可以用 `ctx.tools.presentPlans(templates)` 为其作用域声明工具方案模板；此后该作用域下的每个 Agent 都运行在一份会话自有的选择上，其他任何工具都不可达。`initializeToolPlan(agent, template?)` 在发布前赋予 Agent 选择——恢复或分叉会话记录的最近 `tools/plan` 事件、另一个 Agent 选择的副本（`{ copyFrom }`），或复制到新会话的模板——并在 `ctx.ptcRuntime` 没有受限执行单元时拒绝启用工具的模板。注册表在 `agent/created` 时为尚未获得选择的 Agent 应用它，因此那里的抛出会否决发布。`selection(agent)` 读取已提交的选择，`toolPlan(agent, draft?)` 预览已提交状态或一份草稿而不追加任何内容，`applyToolPlan(agent, draft)` 以对预览过的修订与已注册目录的串行比较并交换提交草稿（按 `changeId` 幂等），`entries(agent)` 列出已启用且已注册的工具供 SDK 投影使用。成员为 `disabled`、`demand`（通过 SDK 到达）或 `resident`（预先声明），并有独立的 `native` 标志同时接受直接调用；模板未命名的工具为禁用。
+组合可以用 `ctx.tools.presentPlans(templates)` 为其作用域声明工具方案模板；此后该作用域下的每个 Agent 都运行在一份会话自有的选择上，其他任何工具都不可达。`initializeToolPlan(agent, template?)` 在发布前赋予 Agent 选择——恢复或分叉会话记录的最近 `tools/plan` 事件、另一个 Agent 选择的副本（`{ copyFrom }`），或复制到新会话的模板——并在 `ctx.ptcRuntime` 没有受限执行单元时拒绝启用工具的模板。注册表在 `agent/created` 时为尚未获得选择的 Agent 应用它，因此那里的抛出会否决发布。`selection(agent)` 读取已提交的选择，`toolPlan(agent, draft?)` 预览已提交状态或一份草稿而不追加任何内容，`applyToolPlan(agent, draft)` 以对预览过的修订与已注册目录的串行比较并交换提交草稿（按 `changeId` 幂等），`entries(agent)` 列出已启用且已注册的工具供 SDK 投影使用。成员为 `disabled`、`demand`（通过 SDK 到达）或 `resident`（预先声明），`native` 标志指定成员只能直调；模板未命名的工具为禁用。
 
-对拥有选择的 Agent，`get`、`schemas` 与提示词装配只展示启用的成员加 `run_code`，请求头只携带 `run_code` 与 `native` 成员。只有当 `parent` 是本注册表为同一 Agent 仍在运行的执行签发的令牌时，调用才算嵌套。对非 native 成员的直接调用、命名禁用或不存在工具的调用，以及伪造的嵌套调用，都在 `tools/pre-execute`、审批与守卫之前解析为 `UNKNOWN_TOOL`。派发时注册表重新核对调用被准入时所依据的注册代与选择修订，因此在等待审批期间工具被重新绑定或方案被更改的调用会被拒绝。每次注册获得新的代；`ToolDefinition` 带可选的 `providerId` 与 `operationId`（成员设置所依据的稳定身份——MCP 服务器报告 `mcp:<server>` 及其自己的工具名）以及可选的 `sdk` 导航元数据。`tools/plan` 事件只记日志且为只增。
+对拥有选择的 Agent，`get`、`schemas` 与提示词装配只展示启用的成员加 `run_code`，请求头只携带 `run_code` 与 `native` 成员。只有当 `parent` 是本注册表为同一 Agent 仍在运行的执行签发的令牌时，调用才算嵌套。对 native 成员的嵌套调用、对非 native 成员的直接调用、命名禁用或不存在工具的调用，以及伪造的嵌套调用，都在 `tools/pre-execute`、审批与守卫之前解析为 `UNKNOWN_TOOL`。派发时注册表重新核对调用被准入时所依据的注册代与选择修订，因此在等待审批期间工具被重新绑定或方案被更改的调用会被拒绝。每次注册获得新的代；`ToolDefinition` 带可选的 `providerId` 与 `operationId`（成员设置所依据的稳定身份——MCP 服务器报告 `mcp:<server>` 及其自己的工具名）以及可选的 `sdk` 导航元数据。`tools/plan` 事件只记日志且为只增。
 
-`navigation(entries)` 把启用的工具从一个有序目录投影为 `tools` SDK：在客户中用 `tools.<module>.<member>` 树替换运行时安装的按名字扁平 `tools` 绑定表，并扩展 `inspect` 以描述模块、成员与声明关联的引导脚本；包含使用指引与进程内常驻声明的系统段落；以及标记为 `interpolate: false` 的运行时上下文模块清单与外部提供方常驻声明。会话无法到达的关联目标被丢弃。在处于方案上的会话中，`run_code` 在运行时的受限执行单元中运行程序（`restricted: { bootstrap }`），没有保留状态也没有沙箱提权；没有该单元的运行时拒绝程序而不是回退。决策记录见[工具方案 Agent Note](../../../.agents/notes/implemented/architecture/2026-12-31-session-tool-plans-and-restricted-ptc.md)。 关于工具的提示词 section 或 context 用 `tools` 点名它们；注册表只为能到达其中之一的 scope 保留，对处于方案上的会话还要其中之一是 Native——这些段落是为直接调用写的，只经程序到达的成员改由声明与 guide 呈现。什么都没启用的方案同样不渲染 SDK 使用规则。
+`navigation(entries)` 把启用的工具从一个有序目录投影为 `tools` SDK：在客户中用 `tools.<module>.<member>` 树替换运行时安装的按名字扁平 `tools` 绑定表，并扩展 `inspect` 以描述模块、成员与声明关联的引导脚本；包含使用指引与进程内常驻声明的系统段落；以及标记为 `interpolate: false` 的运行时上下文外部模块清单与其常驻声明。会话无法到达的关联目标被丢弃。在处于方案上的会话中，`run_code` 在运行时的受限执行单元中运行程序（`restricted: { bootstrap }`），没有保留状态也没有沙箱提权；没有该单元的运行时拒绝程序而不是回退。决策记录见[工具方案 Agent Note](../../../.agents/notes/implemented/architecture/2026-12-31-session-tool-plans-and-restricted-ptc.md)。 关于工具的提示词 section 或 context 用 `tools` 点名它们；注册表只为能到达其中之一的 scope 保留，对处于方案上的会话还要其中之一是 Native——这些段落是为直接调用写的，只经程序到达的成员改由声明与 guide 呈现。什么都没启用的方案同样不渲染 SDK 使用规则。
 
-每个工具在定义上用 `sdk: { module, overview?, guide?, relations? }` 声明自己在 SDK 中的位置与程序如何使用它（`defineTool` 透传该选项）；出厂工具声明 `files`、`shell`、`jobs`、`web`、`sessions`、`subagents`、`compaction`、`plan`、`goals`、`schedule`、`workflow`、`hooks`、`network` 与 `cordis`，未声明的工具位于 `tools` 根下——不存在按名字查的默认表。程序到达的成员在声明旁显示 guide；也接受直接调用的成员显示 description，未声明 guide 的工具同样显示 description。出厂模板与 `future` 呈现行放在一起（`@deepseek-ai/dsh-agent-tool-presentation/plans`），因为 Headless 组合也提供它。`toolPlan(agent, draft?)` 把选择未点名的已注册工具列为 `disabled`，管理视图正是这些工具变得可见的地方。
+提供方用 `sdk.module` 与 `sdk.name` 指定模块与成员名，默认是根模块和注册名。`overview` 说明何时使用模块、能完成什么，`guide` 说明函数用途和易错点，缺省时使用工具描述。`parameters` 只替换字段说明，类型仍来自输入输出 schema。`relations` 指向其他可达成员。注册名仍用于权限、执行和持久化。
 
 ### 取消
 
@@ -192,11 +192,11 @@ The available tools:
 
 #### 模型看到的内容
 
-线路上只有 `run_code`；系统段落 `tools:sdk`（使用规则，随后是每个进程内常驻成员的声明及旁边的 guide）；运行时上下文 `tools:sdk-navigation`（模块清单与外部提供方的常驻声明）。按需成员只经 `inspect` 出现。插件注册的 `tool:*` 段落是为直接调用写的，在方案会话中不发送，除非点名的工具有一个是 Native。
+顶层为 `run_code` 和 Native 工具。`tools:sdk` 包含调用规则、常驻声明与内置模块目录。`tools:sdk-navigation` 只携带外部模块和它们的常驻声明。按需函数可经 `inspect` 查阅。程序只能追加内容；替换历史的工具必须声明 `history: 'rewrite'`，只能直调或禁用。恢复时旧方案中启用的此类工具转为 Native，不改写日志。
 
 #### Token 影响
 
-与常驻声明成正比。带 guide 的成员读 guide 而不读 description，关于它的直接调用指引完全不发送。
+与常驻声明和目录长度成正比。带 guide 的成员读 guide 而不读 description，关于它的直接调用指引完全不发送。
 
 #### KV Cache 影响
 

@@ -7,7 +7,7 @@ type Entry = Parameters<typeof navigation>[0][number]
 
 function entry(module: string, name: string, sdk: ToolNavigation = {}, extra: Partial<ToolDefinition> = {}): Entry {
   return {
-    module, resident: false, native: false,
+    module, resident: false, confined: false,
     definition: {
       name, sdk, description: `About ${name}`, parameters: { type: 'object', additionalProperties: false },
       output: { schema: { type: 'string' }, render: () => [] },
@@ -39,6 +39,19 @@ function sandbox(entries: Entry[], result: (name: string, args: unknown) => unkn
 }
 
 describe('authorized SDK projection', () => {
+  it('binds aliases by registration across modules and resolves related tools to their SDK paths', async () => {
+    const define = entry('subagents.profiles', 'subagent_profile_define', { name: 'define' })
+    const launch = { ...entry('subagents', 'subagent', { name: 'launch', relations: [{ to: 'subagent_profile_define' }] }), resident: true }
+    const sdk = sandbox([launch, define, entry('goals', 'create_goal', { name: 'create' }), entry('sessions', 'session_create', { name: 'create' })])
+    expect(sdk.system).toContain('tools.subagents.launch(')
+    expect(sdk.system).toContain('Related: tools.subagents.profiles.define.')
+    expect(sdk.inspect('tools.subagents.profiles')).toContain('tools.subagents.profiles.define(')
+    expect(await sdk.run('return [typeof tools.subagents.subagent, await tools.subagents.launch({}), await tools.subagents.profiles.define({}), await tools.goals.create({}), await tools.sessions.create({})]'))
+      .toEqual(['undefined', 'subagent', 'subagent_profile_define', 'create_goal', 'session_create'])
+    expect(() => navigation([launch, entry('subagents', 'launch')])).toThrow(/collision/)
+    expect(() => navigation([define, entry('subagents', 'profiles')])).toThrow(/collision/)
+  })
+
   it('keeps on-demand declarations out of the initial request and external residents out of system', async () => {
     const local = { ...entry('files', 'read', { overview: 'Workspace files', guide: 'READ GUIDE' }), resident: true }
     const remote = { ...entry('remote', 'wire', {}, { providerId: 'mcp:demo', operationId: 'get-card' }), resident: true }
@@ -49,7 +62,13 @@ describe('authorized SDK projection', () => {
     expect(sdk.system).toContain('` — READ GUIDE')
     expect(sdk.system).not.toContain('About read')
     expect(sdk.system).toBe(navigation([local]).system)
-    expect(sdk.context).toContain('tools.files — Workspace files')
+    expect(sdk.system).toContain('## Tool directory\nWhen a module matches the task, inspect it for available functions and their input and output types.\n- tools.files — Workspace files')
+    expect(sdk.context).not.toContain('tools.files')
+    expect(navigation([local]).context).toBe('')
+    expect(navigation([{ ...remote, resident: false }]).context).not.toContain('About wire')
+    const mixed = navigation([local, { ...remote, module: 'files' }])
+    expect(mixed.system).not.toContain('About wire')
+    expect(mixed.context).toContain('About wire')
     expect(sdk.context).toContain('mcp:demo')
     expect(sdk.context).toContain('About wire')
     expect(sdk.system + sdk.context).not.toContain('lazy')
@@ -65,9 +84,9 @@ describe('authorized SDK projection', () => {
 })
 
 describe('authorized SDK projection', () => {
-  it('falls back to the description without a guide, and keeps the description for a member that takes direct calls', () => {
+  it('falls back to the description without a guide and exposes demand guides on inspection', () => {
     const plain = { ...entry('files', 'lazy'), definition: { ...entry('files', 'lazy').definition, sdk: { module: 'files', guide: 'LAZY GUIDE' } } }
-    const direct = { ...entry('shell', 'bash', { guide: 'BASH GUIDE' }), native: true, resident: true }
+    const direct = { ...entry('shell', 'bash'), resident: true }
     const sdk = sandbox([plain, direct])
     expect(sdk.system).toContain('tools.shell.bash(')
     expect(sdk.system).toContain('` — About bash')
@@ -80,6 +99,20 @@ describe('authorized SDK projection', () => {
 })
 
 describe('authorized SDK projection edges', () => {
+  it('projects the confined call contract without changing the registered schema', () => {
+    const fields = { type: 'object', required: ['description'], properties: {
+      description: { type: 'string', description: 'Long UI label' },
+      sandbox_permissions: { type: 'string', enum: ['workspace-write'] }, justification: { type: 'string' },
+    } }
+    const tool = entry('shell', 'bash', { parameters: { description: 'Short label', missing: 'Unused' } }, { parameters: fields })
+    const sdk = sandbox([{ ...tool, resident: true, confined: true }])
+    expect(sdk.system).toContain('Short label')
+    expect(sdk.inspect('tools.shell.bash')).toContain('description: string')
+    expect(sdk.system + sdk.setup).not.toMatch(/Long UI label|sandbox_permissions|justification|Unused/)
+    expect(fields.properties.description.description).toBe('Long UI label')
+    expect(sandbox([tool]).inspect('tools.shell.bash')).toContain('sandbox_permissions')
+  })
+
   it('quotes exotic segments, keeps declared relations to reachable members, and drops the rest', () => {
     const shell = { ...entry('shell', 'bash-persistent', {
       relations: [{ to: 'job_output', when: 'background branches' }, { to: 'jobs.job_list' }, { to: 'nowhere' }],

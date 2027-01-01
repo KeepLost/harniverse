@@ -19,7 +19,10 @@ const description = 'Ask the user a concise question when you need confirmation,
 export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'ask_user_question',
-    sdk: { module: 'plan' },
+    sdk: {
+      module: 'plan', name: 'ask',
+      overview: 'When a decision requires user input, ask a focused question and receive the answer.',
+    },
     description,
     parameters: {
       questions: {

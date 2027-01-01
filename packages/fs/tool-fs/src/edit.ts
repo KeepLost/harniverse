@@ -87,7 +87,7 @@ export function applyEditTool(ctx: Context, sandbox: FsSandboxController): void 
       module: 'files',
       guide: 'Replaces `old_string` with `new_string` in an existing file and returns `{ path, before, after }`. '
         + '`old_string` must appear exactly once unless `replace_all: true`. '
-        + 'The file must have been read in this session, unless you just created or edited it.' + (sandbox.escalationModes.length > 0 ? ' A call made from a program cannot escalate: omit `sandbox_permissions` and `justification`.' : ''),
+        + 'The file must have been read in this session, unless you just created or edited it.',
     },
     description: 'Edit an existing text file by replacing literal text.',
     parameters: {

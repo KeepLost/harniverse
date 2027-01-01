@@ -55,6 +55,43 @@ async function mount(runtime: true | false | 'general' = true) {
 }
 
 describe('session-owned tool plans', () => {
+  it('rejects nested transport calls and gives the full SDK path for mistaken direct calls', async () => {
+    const { ctx, agent, input, draft } = await mount()
+    const nested: ToolExecutionResult[] = []
+    ctx.tools.register(defineTool({ name: 'outer', description: 'outer', parameters: {}, output: {
+      schema: { type: 'string' }, render: (_, value) => [{ type: 'text', text: value }],
+    }, async execute(_, exec) {
+      nested.push(await ctx.tools.execute({ ...input('run_code'), parent: exec.token }))
+      return 'done'
+    } }))
+    ctx.tools.register(defineTool({ name: 'create_goal', description: 'create', sdk: { module: 'goals', name: 'create' }, parameters: {}, output: {
+      schema: { type: 'string' }, render: (_, value) => [{ type: 'text', text: value }],
+    }, execute: async () => 'done' }))
+    ctx.tools.initializeToolPlan(agent)
+    ctx.tools.applyToolPlan(agent, draft('', [{ id: 'outer', mode: 'resident', native: true }, { id: 'create_goal', mode: 'demand', native: false }]))
+    expect(await text(ctx.tools.execute(input('outer')))).toBe('ok')
+    expect(nested[0]).toMatchObject({ isError: true, error: { info: { code: 'UNKNOWN_TOOL' } } })
+    expect(await text(ctx.tools.execute(input('create_goal')))).toContain('tools.goals.create')
+    expect(ctx.tools.toolPlan(agent)?.members.find(member => member.id === 'create_goal')?.name).toBe('create')
+  })
+
+  it('restores enabled history operations as direct-only without mutating old records or enabling disabled ones', async () => {
+    const { ctx, agent, input } = await mount()
+    for (const name of ['compact', 'reset']) {
+      ctx.tools.register(defineTool({ name, history: 'rewrite', description: name, parameters: {}, output: {
+        schema: { type: 'string' }, render: (_, value) => [{ type: 'text', text: value }],
+      }, execute: async () => name }))
+    }
+    agent.session.append('tools/plan', { revision: 4, template: 'old', changeId: 'old', members: [
+      { name: 'compact', mode: 'demand', native: false }, { name: 'reset', mode: 'disabled', native: false },
+    ] })
+    ctx.tools.initializeToolPlan(agent)
+    expect(ctx.tools.entries(agent)).toEqual([])
+    expect((await ctx.tools.execute(input('compact'))).isError).toBe(false)
+    expect((await ctx.tools.execute(input('reset'))).isError).toBe(true)
+    expect(agent.session.latestEvent(['tools/plan'])?.data).toMatchObject({ revision: 4, members: [{ native: false }, { native: false }] })
+  })
+
   it('denies uninitialized and disabled entries before approval, including forged nested calls', async () => {
     const { ctx, agent, execute, input } = await mount()
     const gate = vi.fn(async () => ({ kind: 'allow' as const }))
@@ -139,7 +176,6 @@ describe('tool plan management', () => {
     ctx.tools.initializeToolPlan(agent)
     expect(ctx.tools.entries(agent).map(entry => [entry.definition.name, entry.module, entry.resident])).toEqual([
       ['read', 'files', false],
-      ['write', 'files', true],
     ])
     register('later')
     expect(ctx.tools.get('later', agent)).toBeUndefined()
@@ -171,11 +207,10 @@ describe('tool plan management', () => {
     ctx.tools.initializeToolPlan(agent)
     // `read` is reached through the SDK only: its prompt guidance, written for a
     // direct call, stays out and its guide stands beside the declaration;
-    // `write` takes direct calls, so the model reads its guidance up front and
-    // its declaration keeps the description.
+    // `write` takes direct calls and stays out of the SDK.
     expect(await names()).toEqual([['tool:write', 'write GUIDANCE']])
     expect(await contexts()).toEqual([])
-    expect(ctx.tools.entries(agent).map(entry => [entry.definition.name, entry.native])).toEqual([['read', false], ['write', true]])
+    expect(ctx.tools.entries(agent).map(entry => entry.definition.name)).toEqual(['read'])
     expect(navigation(ctx.tools.entries(agent)).setup).toContain('"description":"READ GUIDE"')
     expect(navigation(ctx.tools.entries(agent)).system).not.toContain('GUIDANCE')
 
@@ -184,8 +219,7 @@ describe('tool plan management', () => {
     expect(await contexts()).toEqual([])
     expect(navigation(ctx.tools.entries(agent)).system).toContain('`tools.files.read(')
     expect(navigation(ctx.tools.entries(agent)).system).toContain('READ GUIDE')
-    expect(navigation(ctx.tools.entries(agent)).system).toContain('`tools.files.write(')
-    expect(navigation(ctx.tools.entries(agent)).system).toContain(' — write')
+    expect(navigation(ctx.tools.entries(agent)).setup).not.toContain('tools.files.write')
 
     // Declaring that `read` also takes direct calls brings its guidance back.
     ctx.tools.applyToolPlan(agent, draft('development', [{ id: 'read', mode: 'resident', native: true }]))
@@ -224,7 +258,7 @@ describe('tool plan management', () => {
   })
 
   it('lists every registered tool the selection does not name as disabled, never the transport', async () => {
-    const { ctx, agent, register, draft, execute } = await mount()
+    const { ctx, agent, register, draft, execute, input } = await mount()
     ctx.tools.initializeToolPlan(agent)
     register('late', 'mcp:docs')
     const committed = ctx.tools.toolPlan(agent)!
@@ -242,6 +276,7 @@ describe('tool plan management', () => {
       schema: { type: 'string' }, render: (_, value) => [{ type: 'text', text: value }],
     }, execute }))
     ctx.tools.applyToolPlan(agent, draft('', [{ id: 'root', mode: 'demand', native: false }]))
+    expect(await text(ctx.tools.execute(input('root')))).toContain('tools.root')
     expect(ctx.tools.entries(agent).map(entry => [entry.definition.name, entry.module, entry.resident]))
       .toContainEqual(['root', '', false])
   })
@@ -293,6 +328,7 @@ describe('tool plan management', () => {
     if (result.isError) throw new Error(JSON.stringify(result.error))
     expect(runtime.last).toMatchObject({ timeoutMs: 5_000 })
     expect(String((runtime.last as { restricted?: { bootstrap?: string } }).restricted?.bootstrap)).toContain('globalThis.tools = tools')
+    expect(Object.keys(runtime.last!.bindings[0]!.functions)).toEqual(['read'])
     expect(await text(ctx.tools.execute({ ...input('run_code'), arguments: { code: 'return 1', description: 'x', sandbox_permissions: 'workspace-write', justification: 'wider' } })))
       .toMatch(/error: .*not available to a session on a tool plan/)
     // A runtime swapped for one without the unit after the plan was imported leaves the plan intact and refuses the program.

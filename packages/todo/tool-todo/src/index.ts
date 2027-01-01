@@ -299,7 +299,8 @@ export function apply(ctx: Context, config: Config): void {
   ctx.tools.register(defineTool({
     name: TODO_WRITE_TOOL_NAME,
     sdk: {
-      module: 'todo',
+      module: 'todo', name: 'write',
+      overview: 'For multi-step work, record a checklist and update item status as you go.',
       guide: 'Replaces the whole task list and returns `{ todos, counts }`. Send the complete list on every call. '
         + 'Use it for multi-step work: one item per step, `in_progress` while working on it, `completed` as soon as it is done.',
     },

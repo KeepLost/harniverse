@@ -8,7 +8,7 @@
 
 import { symbols } from '@deepseek-ai/cordis'
 import { CallId, createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
-import type { ContentBlock, MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, MessageId, ToolSchema, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { PtcImage, PtcInspectableValue } from '@deepseek-ai/dsh-ptc-runtime'
 import type { PtcJsonValue, PtcOutput, PtcBindingFunction, PtcRunResult, PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
@@ -124,7 +124,7 @@ const RUN_CODE_CONTROLS = {
  * @param runtime - The loaded `ctx.ptcRuntime`.
  * @returns The advertised subset of {@link RUN_CODE_CONTROLS}.
  */
-function controlParameters(runtime: PtcRuntime): ParameterSchemaSpec {
+function controlParameters(runtime: PtcRuntime, restricted = false): ParameterSchemaSpec {
   return {
     ...runtime.timeout === undefined ? {} : {
       timeoutMs: {
@@ -132,10 +132,28 @@ function controlParameters(runtime: PtcRuntime): ParameterSchemaSpec {
         description: `Positive elapsed-time budget in milliseconds, including nested tool and approval waits. Default ${runtime.timeout.defaultMs}; capped at ${runtime.timeout.maxMs}. Zero does not disable the deadline.`,
       },
     },
-    ...runtime.sandboxMode === undefined ? {} : {
+    ...restricted || runtime.sandboxMode === undefined ? {} : {
       sandbox_permissions: RUN_CODE_CONTROLS.sandbox_permissions,
       justification: RUN_CODE_CONTROLS.justification,
     },
+  }
+}
+
+/**
+ * Describe the fresh function-body guest used by tool plans. It has a deadline
+ * but never accepts the general runtime's escalation controls.
+ * @param runtime - The mounted program runtime, if available.
+ * @returns The direct `run_code` contract for a session on a plan.
+ */
+export function restrictedSchema(runtime: PtcRuntime | undefined): ToolSchema {
+  return {
+    name: RUN_CODE_NAME,
+    description: 'Run an async TypeScript function body in a fresh environment. Use `await tools.<module>.<member>(args)` and `inspect(...values)` to show selected text or images. Call other top-level tools directly, outside the program.',
+    parameters: { ...parameterSchemaSpecToJsonSchema({
+      code: { type: 'string', required: true, description: 'Function body with erasable types. Top-level await and return work.' },
+      description: { type: 'string', required: true, description: 'Summarize the program in 5–10 words.' },
+      ...runtime === undefined ? {} : controlParameters(runtime, true),
+    }) },
   }
 }
 
@@ -767,7 +785,8 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
       // restricted globals vanish) — the same view the SDK section declared,
       // so a program can bind exactly what its prompt promised; sub-dispatch
       // re-resolves per call through the same view (exec.agent threads down).
-      for (const schema of registry.schemas(exec.agent)) {
+      const entries = restricted ? registry.entries(planAgent) : undefined
+      for (const schema of entries?.map(entry => entry.definition) ?? registry.schemas(exec.agent)) {
         if (schema.name === RUN_CODE_NAME) continue
         Object.defineProperty(functions, schema.name, { enumerable: true, value: binding(schema.name) })
       }
@@ -796,7 +815,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
             program: args.code,
             discardCompletion: true,
             ...(runtime.retainsState && exec.agent !== undefined && !escalated ? { stateOwner: exec.agent } : {}),
-            ...restricted ? { restricted: { bootstrap: navigation(registry.entries(planAgent)).setup } } : {},
+            ...entries !== undefined ? { restricted: { bootstrap: navigation(entries).setup } } : {},
             bindings: [{
               global: 'tools',
               functions,

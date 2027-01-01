@@ -225,7 +225,12 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.tools.register(defineTool({
     name: toolName,
-    sdk: { module: 'workflow' },
+    sdk: {
+      module: 'workflow', name: toolName === 'workflow' ? 'run' : toolName,
+      guide: DESCRIPTION.replaceAll('`job_output`', '`tools.jobs.output`').replaceAll('`job_kill`', '`tools.jobs.kill`'),
+      parameters: { run_in_background: 'Return the workflow job ID immediately instead of waiting for the script.' },
+      overview: 'For explicitly requested workflows or large multi-agent tasks, orchestrate workers with a script and collect their results.',
+    },
     description: DESCRIPTION,
     parameters: {
       script: {

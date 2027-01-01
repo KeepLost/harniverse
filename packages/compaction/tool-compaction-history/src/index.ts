@@ -231,7 +231,10 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'compaction_history_inspect',
-    sdk: { module: 'compaction' },
+    sdk: {
+      module: 'compaction', name: 'history',
+      overview: 'When a summary lacks detail, inspect earlier compacted history.',
+    },
     description: 'Inspect the current session\'s compaction summary DAG: list committed rounds with their covered log spans, search summary or source text with DAG coordinates, expand one summary with bounded ancestry, or locate which layer covers one log event.',
     parameters: INSPECT_PARAMETERS,
     output: TEXT_OUTPUT,

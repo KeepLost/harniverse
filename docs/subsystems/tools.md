@@ -80,7 +80,9 @@ interface ToolDefinition extends ToolSchema {
   readonly providerId?: string
   /** Stable operation identity inside the provider (an MCP server's original tool name). */
   readonly operationId?: string
-  /** SDK navigation metadata: module path, overview, examples, and declared relations. */
+  /** The default is append-only. Replacing earlier conversation content requires a direct call. */
+  readonly history?: 'rewrite'
+  /** SDK navigation metadata: module path, member name, overview, guide and relations. */
   readonly sdk?: ToolNavigation
   /**
    * Pure synchronous classifier for overlap with sibling tool calls. Only
@@ -510,7 +512,7 @@ The full presentation field docs live in [`packages/core/tools/src/presentation.
 
 ## Session tool plans and the `tools` SDK
 
-A composition declares templates (`presentPlans`); a session copies one into its own selection, which the registry enforces at every entry point. A member setting is how one session reaches one tool; the `native` flag additionally accepts a direct call. `navigation` projects the enabled tools into the `tools` SDK from one sorted catalog. The text beside a declaration is the provider's `sdk.guide` for a member a program reaches and the description for a member that also takes direct calls; a tool that declares no guide keeps its description. The `tool:*` sections plugins register are written for direct calls, so a planned session keeps one only when a tool it names is native. See the [tool plan Agent Note](../../.agents/notes/implemented/architecture/2026-12-31-session-tool-plans-and-restricted-ptc.md).
+A composition declares templates with `presentPlans`. Each session copies a selection that the registry enforces at every entry point. A `native` member accepts direct calls only. Tools declaring `history: 'rewrite'` require Native or disabled status. `navigation` exposes other enabled members under `tools` by `sdk.module` and `sdk.name`. The built-in directory and resident declarations appear in the system prompt; external modules remain runtime context. See the [tool registry](../../packages/core/tools/README.md).
 
 ```ts type-equiv
 /** A reusable selection a composition offers; a session copies one at import and edits its own copy. */
@@ -530,7 +532,7 @@ interface ToolPlanTemplate {
   readonly resident?: readonly string[]
   /** Members reached through the SDK after navigation. */
   readonly demand?: readonly string[]
-  /** Members declared up front that also accept direct calls. */
+  /** Members declared up front for direct calls only, outside the SDK. */
   readonly native?: readonly string[]
 }
 ```
@@ -606,14 +608,18 @@ interface NavigationEntry {
   readonly module: string
   /** Whether the full declaration is provided up front. */
   readonly resident: boolean
-  /** Whether the model may also call the tool directly; a direct call reads the description, not the guide. */
-  readonly native: boolean
+  /** A confined program owns escalation for all its nested calls. */
+  readonly confined: boolean
 }
 ```
 
 ```ts type-equiv
 /** Provider-declared SDK metadata: where a tool lives, what it is for, and what it leads to. */
 interface ToolNavigation {
+  /** Member key within the module. Defaults to the registered tool name. */
+  readonly name?: string
+  /** Short SDK-specific descriptions for existing input fields; types and requiredness stay canonical. */
+  readonly parameters?: Readonly<Record<string, string>>
   /** Dotted module path under `tools`; omitted uses the session's default for the tool, empty places the member at the root. */
   readonly module?: string
   /** One sentence on what the module is for; the first member to declare it wins. */
@@ -763,8 +769,7 @@ plans(scope?: ScopeKey): readonly ToolPlanTemplate[] | undefined
 
 /**
  * The enabled, registered tools of one planned agent as the SDK presents
- * them, in selection order. A member the SDK alone reaches shows its guide;
- * one the model may also call directly shows its description.
+ * them, in selection order. Direct-only members have no SDK binding.
  * @param agent - the agent whose selection to project.
  * @returns one entry per enabled registered member; empty without a plan.
  */
@@ -931,7 +936,7 @@ async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>
 
 Types: [Agent](core.md) · [ScopeKey](scope.md)
 
-Source: [`packages/core/tools/src/index.ts:915`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:917`](../../packages/core/tools/src/index.ts)
 
 <a id="mcpmanagement-events"></a>
 
