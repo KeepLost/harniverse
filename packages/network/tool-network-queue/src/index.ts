@@ -432,7 +432,7 @@ function presentQueueCall(tool: string, args: QueueArgs): ToolCallView {
 export function apply(ctx: Context, config: Config): void {
   // schemastery (the exported Config schema) has already filled the defaulted field.
   const { toolName } = config as ResolvedConfig
-  ctx.systemPrompt.section({ name: `tool:${toolName}`, order: 120, text: policy(toolName) })
+  ctx.systemPrompt.section({ name: `tool:${toolName}`, order: 120, tools: [toolName], text: policy(toolName) })
   ctx.tools.register(defineTool({
     name: toolName,
     sdk: { module: 'network' },

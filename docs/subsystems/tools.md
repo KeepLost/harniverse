@@ -606,6 +606,8 @@ interface NavigationEntry {
   readonly module: string
   /** Whether the full declaration is provided up front. */
   readonly resident: boolean
+  /** The prompt guidance registered about this tool, carried for a member reached only on demand. */
+  readonly guidance?: string
 }
 ```
 

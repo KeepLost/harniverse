@@ -91,6 +91,7 @@
     "tests/agent-preset-selection.e2e.ts",
     "tests/agent-preset-authoring.e2e.ts",
     "tests/tool-plan.e2e.ts",
+    "tests/tool-guidance.e2e.ts",
     "tests/capability-composition.e2e.ts",
     "tests/capability-composition-ui.e2e.ts",
     "tests/shipped-composition.e2e.ts",

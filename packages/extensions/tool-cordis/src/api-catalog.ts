@@ -4421,6 +4421,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'context', description: 'the optional scope and plugin-defined assembly fields.' }],
         returns: 'the post-waterfall assembly with any complete prompt enforced.',
       },
+      {
+        signature: 'toolGuidance(context: AssembleContext, tool: string): string',
+        description: 'Resolve the guidance registered about one tool for a scope: the non-empty text of every section naming it, in section order. The tool registry attaches it to a member a session reaches only on demand, so the model reads it with `inspect` rather than up front.',
+        parameters: [{ name: 'context', description: 'the scope whose sections participate.' }, { name: 'tool', description: 'the tool the guidance names.' }],
+        returns: 'the joined guidance, or `\'\'` when no section names the tool.',
+      },
     ],
   },
   {
@@ -6160,11 +6166,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AssembledContext',
-    declaration: 'export interface AssembledContext {\n    name: string;\n    text: string;\n    interpolate?: boolean;\n}',
+    declaration: 'export interface AssembledContext {\n    name: string;\n    tools?: readonly string[];\n    text: string;\n    interpolate?: boolean;\n}',
   },
   {
     name: 'AssembledSection',
-    declaration: 'export interface AssembledSection {\n    name: string;\n    text: string;\n    interpolate?: boolean;\n}',
+    declaration: 'export interface AssembledSection {\n    name: string;\n    tools?: readonly string[];\n    text: string;\n    interpolate?: boolean;\n}',
   },
   {
     name: 'AssistantMessage',
@@ -8008,7 +8014,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'NavigationEntry',
-    declaration: 'export interface NavigationEntry {\n    readonly definition: ToolDefinition;\n    readonly module: string;\n    readonly resident: boolean;\n}',
+    declaration: 'export interface NavigationEntry {\n    readonly definition: ToolDefinition;\n    readonly module: string;\n    readonly resident: boolean;\n    readonly guidance?: string;\n}',
   },
   {
     name: 'Network',
@@ -8584,7 +8590,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PromptContext',
-    declaration: 'export interface PromptContext {\n    readonly name: string;\n    readonly order: number;\n    readonly text: string | ((context: AssembleContext) => string);\n    readonly interpolate?: boolean;\n}',
+    declaration: 'export interface PromptContext {\n    readonly name: string;\n    readonly tools?: readonly string[];\n    readonly order: number;\n    readonly text: string | ((context: AssembleContext) => string);\n    readonly interpolate?: boolean;\n}',
   },
   {
     name: 'PromptOrigin',
@@ -8600,7 +8606,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PromptSection',
-    declaration: 'export interface PromptSection {\n    readonly name: string;\n    readonly order: number;\n    readonly text: string | ((context: AssembleContext) => string);\n    readonly interpolate?: boolean;\n    readonly complete?: boolean;\n}',
+    declaration: 'export interface PromptSection {\n    readonly name: string;\n    readonly tools?: readonly string[];\n    readonly order: number;\n    readonly text: string | ((context: AssembleContext) => string);\n    readonly interpolate?: boolean;\n    readonly complete?: boolean;\n}',
   },
   {
     name: 'ProviderRequestId',
@@ -10192,7 +10198,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SystemPrompt',
-    declaration: 'export class SystemPrompt extends Service {\n    static Config: z<Config>;\n    constructor(ctx: Context, config: Config);\n    section(section: PromptSection): () => void;\n    context(context: PromptContext): () => void;\n    suppressRuntimeContext(): () => void;\n    tools(provider: (context: AssembleContext) => ToolProviderResult): () => void;\n    variable(name: string, provider: (context: AssembleContext) => string | undefined): () => void;\n    async assemble(context: AssembleContext = {}): Promise<PromptAssembly>;\n}',
+    declaration: 'export class SystemPrompt extends Service {\n    static Config: z<Config>;\n    constructor(ctx: Context, config: Config);\n    section(section: PromptSection): () => void;\n    context(context: PromptContext): () => void;\n    suppressRuntimeContext(): () => void;\n    tools(provider: (context: AssembleContext) => ToolProviderResult): () => void;\n    variable(name: string, provider: (context: AssembleContext) => string | undefined): () => void;\n    async assemble(context: AssembleContext = {}): Promise<PromptAssembly>;\n    toolGuidance(context: AssembleContext, tool: string): string;\n}',
   },
   {
     name: 'TableKeyOf',

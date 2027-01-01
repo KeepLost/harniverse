@@ -364,7 +364,7 @@ describe('dsh-tool-subagent', () => {
     })
 
     const assembly = await ctx.systemPrompt.assemble()
-    expect(assembly.sections.find(section => section.name === 'tool:subagent')?.text).toBe('')
+    expect(assembly.sections.find(section => section.name === 'tool:subagent')).toBeUndefined()
     expect(ctx.tools.schemas().some(schema => schema.name === 'subagent')).toBe(false)
   })
 
@@ -1028,7 +1028,7 @@ describe('dsh-tool-subagent continuable background mode', () => {
 
     expect(ctx.tools.get('subagent', parent)).toBeUndefined()
     const assembly = await ctx.systemPrompt.assemble(assembleContextFor(parent))
-    expect(assembly.sections.find(section => section.name === 'tool:subagent')?.text).toBe('')
+    expect(assembly.sections.find(section => section.name === 'tool:subagent')).toBeUndefined()
   })
 
   it('waits for a continuable provider only when mode is explicitly sync', async () => {

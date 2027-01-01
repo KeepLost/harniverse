@@ -748,14 +748,13 @@ export function apply(ctx: Context, config: Config): void {
   }
   if (backgroundEnabled) {
     // The section follows provider availability without its own manual
-    // lifecycle: empty text is omitted from rendered prompts while the tool is
-    // absent, and the registration itself stays owned by this plugin fiber.
+    // lifecycle: the registry omits it while the tool is absent, and the
+    // registration itself stays owned by this plugin fiber.
     ctx.systemPrompt.section({
       name: `tool:${toolName}`,
       order: SUBAGENT_SECTION_ORDER,
-      text: context => disposeTool === undefined || ctx.tools.get(toolName, context.scope) === undefined
-        ? ''
-        : `Use ${toolName} asynchronously by default. Start independent delegations together in one assistant message and continue useful work while they run. This subagent lifecycle is not a generic background job; never pass its Session id to job_output, job_list, or job_kill. The result identifies the durable child Session; message it with subagent_message, stop it with subagent_interrupt, and read it with session_inspect. Set \`mode: sync\` only when the next action depends on that subagent's initial result. When an asynchronous run settles, the runtime sends you a notice containing its outcome and any final assistant message.`,
+      tools: [toolName],
+      text: `Use ${toolName} asynchronously by default. Start independent delegations together in one assistant message and continue useful work while they run. This subagent lifecycle is not a generic background job; never pass its Session id to job_output, job_list, or job_kill. The result identifies the durable child Session; message it with subagent_message, stop it with subagent_interrupt, and read it with session_inspect. Set \`mode: sync\` only when the next action depends on that subagent's initial result. When an asynchronous run settles, the runtime sends you a notice containing its outcome and any final assistant message.`,
     })
   }
 

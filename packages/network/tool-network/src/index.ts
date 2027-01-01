@@ -327,8 +327,8 @@ const RELATION_POLICY = (tool: string): string => `Use the ${tool} tool ONLY whe
 export function apply(ctx: Context, config: Config): void {
   // schemastery (the exported Config schema) has already filled the defaulted fields.
   const { topologyToolName, relationToolName, maxTopologyNodes } = config as ResolvedConfig
-  ctx.systemPrompt.section({ name: `tool:${topologyToolName}`, order: 118, text: TOPOLOGY_POLICY(topologyToolName) })
-  ctx.systemPrompt.section({ name: `tool:${relationToolName}`, order: 119, text: RELATION_POLICY(relationToolName) })
+  ctx.systemPrompt.section({ name: `tool:${topologyToolName}`, order: 118, tools: [topologyToolName], text: TOPOLOGY_POLICY(topologyToolName) })
+  ctx.systemPrompt.section({ name: `tool:${relationToolName}`, order: 119, tools: [relationToolName], text: RELATION_POLICY(relationToolName) })
   ctx.tools.register(defineTool({
     name: topologyToolName,
     sdk: { module: 'network' },

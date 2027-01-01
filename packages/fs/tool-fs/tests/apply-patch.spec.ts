@@ -33,7 +33,8 @@ it('registers patch guidance when enabled and removes tool and section on dispos
   const section = () => t.ctx.systemPrompt.assemble({ scope: key }).then(value => value.sections.find(section => section.name === 'tool:apply_patch'))
   expect((await section())?.text).toBe(guidance)
   const release = scope.ctx.tools.restrict({ deny: ['apply_patch'] })
-  expect((await section())?.text).toBe('')
+  // Guidance about a tool the scope cannot reach leaves the assembly.
+  expect(await section()).toBeUndefined()
   release()
   expect((await section())?.text).toBe(guidance)
   await t.toolFiber.dispose()

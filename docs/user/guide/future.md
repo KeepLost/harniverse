@@ -12,6 +12,8 @@ A plan names every tool the session may use and how it is reached:
 - **demand** — reachable after the model looks it up with `inspect`; nothing about it is in the request until then.
 - **disabled** — not reachable at all; a call naming it fails and never asks for approval.
 
+The usage guidance each tool ships with follows the same rule: it is in the request up front only for a resident or native tool, and an on-demand tool carries it for `inspect`.
+
 A tool no plan names is disabled, so a tool installed later never enters an existing session on its own. **Native** is an extra flag on top: it also lets the model call the tool directly without a program.
 
 ## Starting a session

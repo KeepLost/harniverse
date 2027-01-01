@@ -6,6 +6,7 @@ import { createScope } from '@deepseek-ai/dsh-scope'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool, TOOL_RUNTIME_SCHEDULER } from '@deepseek-ai/dsh-tools'
+import { navigation } from '../src/navigation.ts'
 import { readPlanSelection } from '../src/plan.ts'
 import type { ToolExecutionResult, ToolExecutionToken, ToolPlanDraft } from '@deepseek-ai/dsh-tools'
 import { PtcRuntime, type PtcRunRequest, type PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
@@ -146,6 +147,45 @@ describe('tool plan management', () => {
     const seq = agent.session.seq
     ctx.tools.initializeToolPlan(agent)
     expect(agent.session.seq).toBe(seq)
+  })
+
+  it('keeps tool guidance with the plan: declared up front in the prompt, on demand through inspect, disabled nowhere', async () => {
+    const { ctx, agent, draft } = await mount()
+    const guidance = (name: string, tools: string[]) => ctx.systemPrompt.section({ name: `tool:${name}`, order: 100, tools, text: `${tools.join('+')} GUIDANCE` })
+    guidance('read', ['read'])
+    guidance('write', ['write'])
+    guidance('ghost', ['never-registered'])
+    ctx.systemPrompt.context({ name: 'providers', order: 1, tools: ['read'], text: 'READ PROVIDERS' })
+    const named = (assembly: Awaited<ReturnType<typeof ctx.systemPrompt.assemble>>) =>
+      assembly.sections.filter(section => section.name.startsWith('tool:')).map(section => [section.name, section.text])
+    const providers = (assembly: Awaited<ReturnType<typeof ctx.systemPrompt.assemble>>) =>
+      assembly.contexts.filter(entry => entry.name === 'providers').map(entry => entry.text)
+
+    // An unplanned scope reaches both tools, so it reads both; a tool nobody
+    // registers leaves its contribution out.
+    expect(named(await ctx.systemPrompt.assemble())).toEqual([['tool:read', 'read GUIDANCE'], ['tool:write', 'write GUIDANCE']])
+    expect(providers(await ctx.systemPrompt.assemble())).toEqual(['READ PROVIDERS'])
+    const names = async () => named(await ctx.systemPrompt.assemble({ scope: agent }))
+    const contexts = async () => providers(await ctx.systemPrompt.assemble({ scope: agent }))
+
+    ctx.tools.initializeToolPlan(agent)
+    // `read` is on demand: its guidance leaves the prompt and travels in the catalog; `write` is native, so the model reads it up front.
+    expect(await names()).toEqual([['tool:write', 'write GUIDANCE']])
+    expect(await contexts()).toEqual([])
+    expect(ctx.tools.entries(agent).map(entry => [entry.definition.name, entry.guidance])).toEqual([['read', 'read GUIDANCE'], ['write', undefined]])
+    expect(navigation(ctx.tools.entries(agent)).setup).toContain('"guidance":"read GUIDANCE"')
+    expect(navigation(ctx.tools.entries(agent)).system).not.toContain('GUIDANCE')
+
+    ctx.tools.applyToolPlan(agent, draft('development', [{ id: 'read', mode: 'resident', native: false }]))
+    expect(await names()).toEqual([['tool:read', 'read GUIDANCE'], ['tool:write', 'write GUIDANCE']])
+    expect(ctx.tools.entries(agent).map(entry => entry.guidance)).toEqual([undefined, undefined])
+
+    // A plan that enables nothing reads no tool guidance and no SDK usage rule at all.
+    ctx.tools.applyToolPlan(agent, draft('chat'))
+    expect((await ctx.systemPrompt.assemble({ scope: agent })).sections.find(section => section.name === 'tools:sdk')?.text).toBe('')
+    expect(await names()).toEqual([])
+    expect(await contexts()).toEqual([])
+    expect(navigation(ctx.tools.entries(agent)).system).toBe(navigation([]).system)
   })
 
   it('restores, copies, and refuses what it cannot read', async () => {

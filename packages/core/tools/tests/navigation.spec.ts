@@ -61,6 +61,19 @@ describe('authorized SDK projection', () => {
   })
 })
 
+describe('authorized SDK projection', () => {
+  it('shows an on-demand member\u2019s guidance only when that member is inspected', () => {
+    const lazy = { ...entry('files', 'lazy'), guidance: 'Use lazy only when the user asks.' }
+    const sdk = sandbox([lazy])
+    expect(sdk.system).not.toContain('Use lazy')
+    expect(sdk.context).not.toContain('Use lazy')
+    expect(sdk.inspect('hv.files')).not.toContain('Use lazy')
+    expect(sdk.inspect('hv.files.lazy')).toContain('Use lazy only when the user asks.')
+    expect(sdk.inspect('hv.files.lazy').endsWith('Use lazy only when the user asks.')).toBe(true)
+    expect(sdk.calls).toEqual([])
+  })
+})
+
 describe('authorized SDK projection edges', () => {
   it('quotes exotic segments, keeps declared relations to reachable members, and drops the rest', () => {
     const shell = { ...entry('shell', 'bash-persistent', {

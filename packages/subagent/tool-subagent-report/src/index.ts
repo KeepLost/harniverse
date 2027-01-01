@@ -59,6 +59,7 @@ export function installReportTool(
   const disposeSection = childCtx.systemPrompt.section({
     name: 'tool:report',
     order: REPORT_SECTION_ORDER,
+    tools: ['report'],
     text: 'Deliver your result with the report tool before you finish: call it once with a self-contained '
       + 'answer. The agent that started you shares your workspace but does not automatically receive your '
       + 'transcript, tool output, or reasoning, so a closing remark such as "done" leaves it nothing it can '

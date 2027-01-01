@@ -302,6 +302,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.systemPrompt.section({
     name: 'tool:jobs',
     order: 106,
+    tools: ['job_output', 'job_list', 'job_kill'],
     text: 'Track every background job id returned by bash, pwsh, or terminal_send. These ids are not subagent Session ids: never pass a subagent Session id to job_output, job_list, or job_kill. '
       + 'You are notified in-session when a job finishes; the notice names only the job id and its status — read the output with job_output. '
       + 'Do not busy-poll or sleep on one; keep working on independent steps and do not duplicate a running job\'s work. '

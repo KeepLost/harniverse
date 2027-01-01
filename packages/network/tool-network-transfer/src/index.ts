@@ -268,7 +268,7 @@ function policyOf(tool: string): string {
 export function apply(ctx: Context, config: Config): void {
   // schemastery (the exported Config schema) has already filled the defaulted field.
   const { toolName } = config as ResolvedConfig
-  ctx.systemPrompt.section({ name: `tool:${toolName}`, order: POLICY_ORDER, text: policyOf(toolName) })
+  ctx.systemPrompt.section({ name: `tool:${toolName}`, order: POLICY_ORDER, tools: [toolName], text: policyOf(toolName) })
   ctx.tools.register(defineTool({
     name: toolName,
     sdk: { module: 'network' },

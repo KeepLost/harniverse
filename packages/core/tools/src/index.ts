@@ -14,7 +14,7 @@ import { errorMessage } from '@deepseek-ai/dsh-error'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { snapshotJsonValue } from '@deepseek-ai/dsh-session'
 import type { JsonValue, ToolResultArtifact, ToolUsage, UserMessage } from '@deepseek-ai/dsh-session'
-import type { ToolProviderResult } from '@deepseek-ai/dsh-system-prompt'
+import type { AssembleContext, PromptAssembly, ToolProviderResult } from '@deepseek-ai/dsh-system-prompt'
 import type { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 // Type-only: makes `ctx.get('approval')` resolve to the ApprovalService
 // augmentation. The seam stays optional at runtime — see `serviceAsk`.
@@ -971,6 +971,7 @@ export class ToolRuntime extends Service {
     this.defaultMode = config.mode ?? 'native'
     this.maxParallelSubCalls = resolveMaxParallelSubCalls(config.maxParallelSubCalls)
     ctx.systemPrompt.tools(context => this.wireSchemas(context.scope))
+    ctx.on('system-prompt/assemble', (assembly, context, next) => this.gateToolGuidance(assembly, context, next))
     if (this.defaultMode !== 'native') {
       ctx.systemPrompt.section(this.collapseSection())
       ctx.systemPrompt.section(this.sdkSection())
@@ -1169,7 +1170,10 @@ export class ToolRuntime extends Service {
       const projection = (scope: ScopeKey | undefined, part: 'system' | 'context'): string => {
         const agent = scope as Agent | undefined
         if (agent === undefined || this.selections.get(agent) === undefined) return ''
-        return navigation(this.entries(agent))[part]
+        // A plan that enables nothing offers no entry either: no usage rule
+        // for an SDK the model cannot reach.
+        const entries = this.entries(agent)
+        return entries.length === 0 ? '' : navigation(entries)[part]
       }
       yield ctx.systemPrompt.section({ name: 'tools:sdk', order: SDK_SECTION_ORDER, text: context => projection(context.scope, 'system') })
       yield ctx.systemPrompt.context({
@@ -1214,9 +1218,51 @@ export class ToolRuntime extends Service {
       if (member.mode === 'disabled') continue
       const definition = view.visible.get(member.name)
       if (definition === undefined) continue
-      entries.push({ definition, module: definition.sdk?.module ?? '', resident: member.mode === 'resident' })
+      // Guidance a session reads up front stays in the prompt for a resident
+      // or native member; a member reached only on demand carries it in the
+      // catalog, where `inspect` shows it beside the declaration.
+      const onDemand = member.mode === 'demand' && ! member.native
+      const guidance = onDemand ? this.ctx.systemPrompt.toolGuidance({ scope: agent }, member.name) : ''
+      entries.push({
+        definition,
+        module: definition.sdk?.module ?? '',
+        resident: member.mode === 'resident',
+        ...guidance.length > 0 ? { guidance } : {},
+      })
     }
     return entries
+  }
+
+  /**
+   * Keep each tool-dependent prompt contribution for the scope that can act
+   * on it. A scope that cannot reach any named tool reads neither the
+   * contribution nor the tool; a session on a tool plan additionally reads
+   * it only when a named tool is declared up front, since an on-demand
+   * member's guidance travels in the SDK catalog instead.
+   * Only the waterfall's value is filtered, so contributions other listeners add are gated the same way.
+   * @param _assembly - the assembly the providers built; superseded by the waterfall's value.
+   * @param context - the assembly's scope.
+   * @param next - the rest of the waterfall, whose value this gate filters.
+   * @returns the waterfall's assembly with the unreachable contributions removed.
+   */
+  private async gateToolGuidance(
+    _assembly: PromptAssembly,
+    context: AssembleContext,
+    next: () => Promise<PromptAssembly>,
+  ): Promise<PromptAssembly> {
+    const result = await next()
+    const view = this.view(context.scope)
+    const kept = (names: readonly string[]): boolean => names.some((name) => {
+      if (!view.visible.has(name)) return false
+      if (!view.planned) return true
+      const member = view.selection?.members.find(candidate => candidate.name === name)
+      return member !== undefined && (member.mode === 'resident' ||  member.native)
+    })
+    return {
+      ...result,
+      sections: result.sections.filter(section => section.tools === undefined || kept(section.tools)),
+      contexts: result.contexts.filter(entry => entry.tools === undefined || kept(entry.tools)),
+    }
   }
 
   /**

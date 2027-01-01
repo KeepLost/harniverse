@@ -39,13 +39,22 @@ interface ToolProviderResult {
 
 ## 提示词段落
 
-`PromptSection` 是一份只读的同进程注册约定。其文本可以是静态的，也可以从当前组装上下文动态解析。协作式组装完成后，一个有效的 `complete` 段会成为唯一的提示词段落。
+`PromptSection` 是一份只读的同进程注册约定。其文本可以是静态的，也可以从当前组装上下文动态解析。关于工具的 section 用 `tools` 点明它们；`dsh-tools` 随后只为能到达其中之一的 scope 保留它，对处于工具方案上的会话还要其中之一已预先声明。协作式组装完成后，一个有效的 `complete` 段会成为唯一的提示词段落。
 
 ```ts type-equiv
 /** One contributed section of the system prompt (registry input). */
 interface PromptSection {
   /** Unique name — a duplicate registration throws (see {@link SystemPrompt.section}). */
   readonly name: string
+  /**
+   * The tools this contribution is about. Assembly resolves the names
+   * (`{@link AssembledSection.tools}`); the tool registry then keeps the
+   * contribution for a scope that can reach one of them, and, for a session
+   * on a tool plan, only when one is declared to the model up front. A
+   * session that reaches a named tool only on demand reads the text through
+   * `inspect` instead. Omitted: the contribution never depends on a tool.
+   */
+  readonly tools?: readonly string[]
   /**
    * Sections are concatenated in ascending order. Convention: `-100` is the
    * harness identity, `0` the deployment persona, tool guidance uses 100–199;
@@ -83,6 +92,11 @@ interface PromptSection {
 interface PromptContext {
   /** Unique name — a duplicate registration throws (see {@link SystemPrompt.context}). */
   readonly name: string
+  /**
+   * The tools this contribution is about, gated like {@link PromptSection.tools}
+   * but never carried as on-demand guidance.
+   */
+  readonly tools?: readonly string[]
   /** Contexts are joined in ascending order. */
   readonly order: number
   /** Static text or a provider evaluated for each assembly. Empty text contributes nothing. */
@@ -167,9 +181,20 @@ variable(name: string, provider: (context: AssembleContext) => string | undefine
  * @returns the post-waterfall assembly with any complete prompt enforced.
  */
 async assemble(context: AssembleContext = {}): Promise<PromptAssembly>
+
+/**
+ * Resolve the guidance registered about one tool for a scope: the non-empty
+ * text of every section naming it, in section order. The tool registry
+ * attaches it to a member a session reaches only on demand, so the model
+ * reads it with `inspect` rather than up front.
+ * @param context - the scope whose sections participate.
+ * @param tool - the tool the guidance names.
+ * @returns the joined guidance, or `''` when no section names the tool.
+ */
+toolGuidance(context: AssembleContext, tool: string): string
 ```
 
-Source: [`packages/core/system-prompt/src/index.ts:368`](../../packages/core/system-prompt/src/index.ts)
+Source: [`packages/core/system-prompt/src/index.ts:386`](../../packages/core/system-prompt/src/index.ts)
 
 <a id="system-prompt-events"></a>
 

@@ -374,6 +374,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.systemPrompt.section({
     name: 'tool:bash',
     order: 105,
+    tools: ['bash'],
     text: 'Check the [exit code: N] marker on every bash result; investigate failures before moving on. '
       + 'Omit optional arguments that do not change this call.'
       + (escalationModes.length > 0 ? ' On ordinary calls, omit both sandbox_permissions and justification; include them only for a denied command retried in a strictly wider mode with a non-empty reason.' : ''),

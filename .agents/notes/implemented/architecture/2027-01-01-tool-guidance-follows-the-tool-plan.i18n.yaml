@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2027-01-01-tool-guidance-follows-the-tool-plan.md
+2027-01-01-tool-guidance-follows-the-tool-plan.md: d5b9388fdd5346ded70a1f95b0288fb6a5c6fc8e
+2027-01-01-tool-guidance-follows-the-tool-plan.zh.md: cc94b0ea37089244f729f8720892b004590085ea

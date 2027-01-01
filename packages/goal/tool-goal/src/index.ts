@@ -204,6 +204,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.systemPrompt.section({
     name: 'tool:goal',
     order: 114,
+    tools: ['create_goal', 'get_goal', 'update_goal'],
     text: guidance(resolved.blockedAfterConsecutiveRounds),
   })
 

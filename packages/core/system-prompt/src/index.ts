@@ -54,6 +54,15 @@ export interface PromptSection {
   /** Unique name — a duplicate registration throws (see {@link SystemPrompt.section}). */
   readonly name: string
   /**
+   * The tools this contribution is about. Assembly resolves the names
+   * (`{@link AssembledSection.tools}`); the tool registry then keeps the
+   * contribution for a scope that can reach one of them, and, for a session
+   * on a tool plan, only when one is declared to the model up front. A
+   * session that reaches a named tool only on demand reads the text through
+   * `inspect` instead. Omitted: the contribution never depends on a tool.
+   */
+  readonly tools?: readonly string[]
+  /**
    * Sections are concatenated in ascending order. Convention: `-100` is the
    * harness identity, `0` the deployment persona, tool guidance uses 100–199;
    * other negative orders also render before the persona.
@@ -84,6 +93,11 @@ export interface PromptSection {
 export interface PromptContext {
   /** Unique name — a duplicate registration throws (see {@link SystemPrompt.context}). */
   readonly name: string
+  /**
+   * The tools this contribution is about, gated like {@link PromptSection.tools}
+   * but never carried as on-demand guidance.
+   */
+  readonly tools?: readonly string[]
   /** Contexts are joined in ascending order. */
   readonly order: number
   /** Static text or a provider evaluated for each assembly. Empty text contributes nothing. */
@@ -101,6 +115,8 @@ export interface PromptContext {
 export interface AssembledSection {
   /** The contributing section's unique name. */
   name: string
+  /** The tools the contributing section named, when it named any. */
+  tools?: readonly string[]
   /** The resolved (but not yet interpolated) section text. */
   text: string
   /** Present — and `false` — only when the source section opted out of interpolation. */
@@ -111,6 +127,8 @@ export interface AssembledSection {
 export interface AssembledContext {
   /** The contributing context's unique name. */
   name: string
+  /** The tools the contributing context named, when it named any. */
+  tools?: readonly string[]
   /** The resolved text before variable interpolation. */
   text: string
   /** Present — and `false` — only when the source context opted out of interpolation. */
@@ -543,6 +561,7 @@ export class SystemPrompt extends Service {
           name: section.name,
           text: typeof section.text === 'function' ? section.text(context) : section.text,
           ...section.interpolate === false ? { interpolate: false } : {},
+          ...section.tools === undefined ? {} : { tools: section.tools },
         }
         if (section.complete === true) completeSection = { ...assembled }
         return assembled
@@ -557,6 +576,7 @@ export class SystemPrompt extends Service {
             name: entry.name,
             text: typeof entry.text === 'function' ? entry.text(context) : entry.text,
             ...entry.interpolate === false ? { interpolate: false } : {},
+            ...entry.tools === undefined ? {} : { tools: entry.tools },
           })),
       tools: orderTools(collected, this.toolOrder, knownNames),
       variables,
@@ -571,6 +591,26 @@ export class SystemPrompt extends Service {
       sections: completeSection === undefined ? transformed.sections : [completeSection],
       contexts: runtimeContextSuppressed ? [] : transformed.contexts,
     }
+  }
+
+  /**
+   * Resolve the guidance registered about one tool for a scope: the non-empty
+   * text of every section naming it, in section order. The tool registry
+   * attaches it to a member a session reaches only on demand, so the model
+   * reads it with `inspect` rather than up front.
+   * @param context - the scope whose sections participate.
+   * @param tool - the tool the guidance names.
+   * @returns the joined guidance, or `''` when no section names the tool.
+   */
+  toolGuidance(context: AssembleContext, tool: string): string {
+    const sectionByName = this.layers.merge(context.scope, layer => layer.sections)
+    const guidance: string[] = []
+    for (const section of [...sectionByName.values()].sort((a, b) => a.order - b.order)) {
+      if (section.tools?.includes(tool) !== true) continue
+      const text = (typeof section.text === 'function' ? section.text(context) : section.text).trim()
+      if (text.length > 0) guidance.push(text)
+    }
+    return guidance.join('\n\n')
   }
 }
 

@@ -193,6 +193,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.systemPrompt.section({
     name: `tool:${toolName}`,
     order: 117,
+    tools: [toolName],
     text: `Use the ${toolName} tool ONLY when the user explicitly asks to delegate work to a paired instance or a remote host. Do not use it for local work, and do not pick a target the user did not name.`,
   })
   ctx.tools.register(defineTool({

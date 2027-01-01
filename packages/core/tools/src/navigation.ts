@@ -34,6 +34,8 @@ export interface NavigationEntry {
   readonly module: string
   /** Whether the full declaration is provided up front. */
   readonly resident: boolean
+  /** The prompt guidance registered about this tool, carried for a member reached only on demand. */
+  readonly guidance?: string
 }
 
 /** The three projections of one catalog. */
@@ -52,6 +54,7 @@ interface CatalogMember {
   readonly description: string
   readonly signature: string
   readonly relations: readonly { to: string; when: string }[]
+  readonly guidance: string
 }
 
 interface CatalogModule {
@@ -95,7 +98,8 @@ function catalog(entries: readonly NavigationEntry[]): CatalogModule[] {
   const byPath = new Map([...paths.values()].map(path => [path.replace(/^hv\./, ''), path] as const))
   const modules = new Map<string, { overviews: string[]; origin: string; external: boolean; members: CatalogMember[] }>()
   const sorted = [...entries].sort((a, b) => a.module.localeCompare(b.module) || a.definition.name.localeCompare(b.definition.name))
-  for (const { definition, module } of sorted) {
+  for (const entry of sorted) {
+    const { definition, module } = entry
     const provider = definition.providerId ?? 'builtin'
     let group = modules.get(module)
     if (group === undefined) {
@@ -109,6 +113,7 @@ function catalog(entries: readonly NavigationEntry[]): CatalogModule[] {
       path,
       description: line(definition.description),
       signature: signature(path, definition),
+      guidance: entry.guidance ?? '',
       // A relation the session cannot reach — unregistered, disabled, or
       // misspelled — is dropped; the member stays usable on its own.
       relations: (definition.sdk?.relations ?? [])
@@ -149,7 +154,7 @@ const DESCRIBE = `function describe(node) {
   const module = node.module;
   if (node.kind === 'module') return module.path + (module.overview ? ' — ' + module.overview : '') + '\\n' + module.members.map(member => '  ' + member.signature + (member.description ? ' — ' + member.description : '')).join('\\n');
   const member = node.member;
-  return member.signature + '\\n' + member.description + (member.relations.length ? '\\nRelated: ' + member.relations.map(relation => relation.to + (relation.when ? ' — ' + relation.when : '')).join('; ') : '');
+  return member.signature + '\\n' + member.description + (member.relations.length ? '\\nRelated: ' + member.relations.map(relation => relation.to + (relation.when ? ' — ' + relation.when : '')).join('; ') : '') + (member.guidance ? '\\n' + member.guidance : '');
 }`
 
 /**

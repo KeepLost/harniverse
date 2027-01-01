@@ -185,6 +185,7 @@ export function registerRemoteHostTool(ctx: Context, service: RemotePeersProvide
   ctx.systemPrompt.section({
     name: `tool:${toolName}`,
     order: 118,
+    tools: [toolName],
     text: `Use the ${toolName} tool only when the user asks about, connects to, or names a remote host. Never adopt a host the user did not name, and never disconnect a host the user is still working on.`,
   })
   ctx.tools.register(defineTool({

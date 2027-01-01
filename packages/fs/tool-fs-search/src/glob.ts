@@ -384,6 +384,7 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
   ctx.systemPrompt.section({
     name: 'tool:glob',
     order: 103,
+    tools: ['glob'],
     text: 'Use the glob tool — not shell find — to discover files by path pattern. A pattern with no "/" matches basenames at any depth, so "*" matches every file in the tree rather than its top level. '
       + 'Results are files only, never directories, and include hidden files; files and directories the project ignores (.gitignore, .ignore) are skipped unless respectIgnore is false (VCS metadata directories are always excluded). '
       + `The order is unspecified unless sort is set: a result that fits comes back whole, ${overCapGuidance} `

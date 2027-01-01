@@ -82,6 +82,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.systemPrompt.section({
     name: 'tool:session-query',
     order: 113,
+    tools: ['session_search', 'session_inspect', 'session_message'],
     text: PROMPT_TEXT,
   })
 
