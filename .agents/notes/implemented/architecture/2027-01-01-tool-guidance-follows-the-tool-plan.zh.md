@@ -57,4 +57,4 @@ Status: implemented
 - `dsh-tools`：无方案的 scope 读到它到达的工具的指引，对没人注册的工具什么都不读；按需成员的指引离开提示词、进入目录，成员改为常驻后不再携带；context 以同样方式门控；什么都没启用的方案不渲染 SDK 文本。
 - `navigation`：指引只在检视成员时打印，不出现在系统文本、上下文清单或模块清单里。
 - Web e2e `tool-guidance`（出厂组合）：经典会话读到全部二十个段落；`development` 读到八个常驻段落，`web_search` 的指引挂在成员上；`chat` 一个都不读，也没有 `hv` 使用规则。
-- ACP 与 Headless 的无密钥快照不变。
+- ACP 与 Headless 的无密钥快照：除 `cordis-inspect-jsdoc` 外不变；该快照钉住了 `NavigationEntry` 的声明，现在带 `guidance`（已无密钥刷新）。

@@ -90,7 +90,7 @@ describe('web e2e: official session import and continuation', () => {
     expect(await dialog.getByRole('combobox', { name: '导入到' }).inputValue()).toBe('source-cwd')
     // The scanned root is a run-local temp directory, and each row carries a
     // local calendar date and a codec-dependent size; the title row and status stay.
-    const snapshot = await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd, [/\d{4}-\d{2}-\d{2}/u, /dsh-web-e2e-sessions-/u])
+    const snapshot = await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd, [/\{\{date\}\}|\d{4}-\d{2}-\d{2}/u, /dsh-web-e2e-sessions-/u])
     await compareOrRefreshGolden(SECTION_EXPECTED, snapshot, MODE)
 
     await row.check()

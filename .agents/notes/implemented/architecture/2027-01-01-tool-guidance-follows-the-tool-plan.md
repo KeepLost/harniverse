@@ -57,4 +57,4 @@ The wording of an on-demand member's guidance still speaks of "the tool"; the mo
 - `dsh-tools`: an unplanned scope reads guidance for the tools it reaches and nothing for a tool nobody registers; an on-demand member's guidance leaves the prompt, rides in the catalog, and is absent once the member is resident; a context is gated the same way; a plan that enables nothing renders no SDK text.
 - `navigation`: guidance prints at member inspection only, never in the system text, the context listing, or the module listing.
 - Web e2e `tool-guidance` (shipped composition): a classic session reads all twenty sections; `development` reads the eight resident ones and carries `web_search`'s guidance on the member; `chat` reads none and no `hv` usage rule.
-- ACP and Headless keyless snapshots unchanged.
+- ACP and Headless keyless snapshots: unchanged except `cordis-inspect-jsdoc`, which pins the `NavigationEntry` declaration and now carries `guidance` (refreshed keyless).
