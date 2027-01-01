@@ -130,6 +130,10 @@ describe('the future presentation', () => {
     expect(await call(ctx, agent, 'later')).toMatch(/^error:Error: unknown tool "later"/)
     // The plan reaches `read` through the SDK only: a direct call names the route.
     expect(await call(ctx, agent, 'read')).toMatch(/^error:.*inside a `run_code` program/)
+
+    // The roster's creation choice reaches the registry through its apply hook.
+    const chosen = await agentOn(ctx, 'sess-chosen', { toolPlan: 'development' })
+    expect(ctx.tools.selection(chosen)).toMatchObject({ revision: 1, template: 'development' })
   })
 
   it('leaves a legacy preset beside it untouched and fails loud without a runtime', async () => {
