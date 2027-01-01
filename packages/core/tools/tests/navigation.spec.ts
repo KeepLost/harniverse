@@ -99,6 +99,15 @@ describe('authorized SDK projection', () => {
 })
 
 describe('authorized SDK projection edges', () => {
+  it('combines distinct module guidance from enabled members in a stable order', () => {
+    const read = entry('files', 'read', { overview: 'Read workspace files.' })
+    const present = entry('files', 'present', { overview: 'Deliver results.' })
+    const sdk = sandbox([read, present, entry('files', 'show', { overview: 'Deliver results.' })])
+    expect(sdk.inspect('tools')).toBe('tools.files — Deliver results. Read workspace files.')
+    expect(sdk.system).toContain(sdk.inspect('tools'))
+    expect(navigation([read]).system).not.toContain('Deliver results.')
+  })
+
   it('projects the confined call contract without changing the registered schema', () => {
     const fields = { type: 'object', required: ['description'], properties: {
       description: { type: 'string', description: 'Long UI label' },

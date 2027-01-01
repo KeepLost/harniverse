@@ -17,7 +17,7 @@ export function apply(ctx: Context): void {
       module: 'sessions', name: 'send',
       guide: 'Queue a message as the next turn in another ordinary session. Child agents have a separate messaging function.',
       relations: [{ to: 'subagent_message', when: 'the recipient is a child agent' }],
-      overview: 'For decisions in other conversations, search their history and inspect matching sessions. You can also start a separate conversation and send it a message.',
+      overview: 'To continue work in a separate conversation, create a session and send it a message.',
     },
     description: 'Send a message to another ordinary session as its next FIFO turn. Subagent sessions are refused: message a subagent with subagent_message. Returns after inbox acceptance and does not wait for a reply or turn completion.',
     parameters: {

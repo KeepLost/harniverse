@@ -622,7 +622,7 @@ interface ToolNavigation {
   readonly parameters?: Readonly<Record<string, string>>
   /** Dotted module path under `tools`; omitted uses the session's default for the tool, empty places the member at the root. */
   readonly module?: string
-  /** One sentence on what the module is for; the first member to declare it wins. */
+  /** When to use this capability. Distinct contributions from enabled members form the module description. */
   readonly overview?: string
   /**
    * How a program uses the tool: what it returns and the mistakes to avoid, a

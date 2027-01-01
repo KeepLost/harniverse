@@ -66,7 +66,10 @@ describe('web e2e: tool guidance follows the tool plan', () => {
     expect(sdk).toContain('check `exitCode` before building on a result')
     expect(sdk).not.toMatch(/sandbox_permissions|justification\?:|context_compact/)
     expect(sdk).toContain('## Tool directory')
-    expect(sdk).toContain('tools.sessions — For decisions in other conversations')
+    expect(sdk).toMatch(/tools\.files — .*workspace changes/)
+    expect(sdk).toMatch(/tools\.web — .*search public sources/)
+    expect(sdk).toMatch(/tools\.network — .*topology/)
+    expect(sdk).toMatch(/tools\.sessions — .*For decisions in other conversations/)
     expect(sdk).toContain('tools.subagents — To delegate independent work')
     expect(sdk).toContain('tools.subagents.profiles — For repeat delegations')
     // The one section left that speaks of reading a file names no tool the model cannot call.

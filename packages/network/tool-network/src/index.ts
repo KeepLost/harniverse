@@ -333,7 +333,7 @@ export function apply(ctx: Context, config: Config): void {
     name: topologyToolName,
     sdk: {
       module: 'network', name: topologyToolName === 'network_topology' ? 'topology' : topologyToolName,
-      overview: 'For work across instances, inspect the topology, manage relations, exchange messages or transfer files.',
+      overview: 'For work across instances, inspect the topology and manage relations.',
     },
     description: TOPOLOGY_DESCRIPTION,
     parameters: {

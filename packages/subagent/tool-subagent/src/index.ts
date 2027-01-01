@@ -592,7 +592,7 @@ export function apply(ctx: Context, config: Config): void {
           subagent_profile_id: 'Child profile ID private to this parent, distinct from an ordinary agent profile ID.',
         },
         relations: [{ to: 'subagent_message' }, { to: 'subagent_interrupt' }, { to: 'session_inspect' }, { to: 'subagent_profile_list' }],
-        overview: 'To delegate independent work in a separate context, launch a child agent and use its session ID to follow up or interrupt it.',
+        overview: 'To delegate independent work in a separate context, launch a child agent and keep its session ID.',
       },
       description: wording.description + (backgroundEnabled
         ? ' This tool starts a durable continuable child Session asynchronously by default. This subagent lifecycle is not a generic background job: never pass its Session id to `job_output`, `job_list`, or `job_kill`. When the initial turn settles, the runtime sends the parent a notice containing its outcome and any final assistant message. Use `subagent_message` with that Session id to message the child and `subagent_interrupt` to stop its current turn; read its state or transcript with `session_inspect`. Set `mode: sync` only when your next action depends on receiving the initial result.'
