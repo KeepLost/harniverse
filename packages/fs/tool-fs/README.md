@@ -147,6 +147,8 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 #### What the model sees
 
+Direct-call guidance for `apply_patch` appears between `glob` and `grep` when all three are visible, independent of plugin load order.
+
 Write returns the exact five-line envelope `<path><displayPath></path>`, `<type>file</type>`, `<content>`, `Created file` or `Updated file`, then `</content>`. Edit returns exactly `The file <displayPath> has been updated successfully.` or, for `replace_all`, `The file <displayPath> has been updated. All occurrences were successfully replaced.` The full write or replacement text remains in the assistant tool-call arguments.
 
 #### Token effect

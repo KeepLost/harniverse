@@ -59,6 +59,12 @@ describe('web e2e: tool guidance follows the tool plan', () => {
     expect(assembly.tools.map(tool => tool.name).sort()).toEqual(['context_compact', 'run_code'])
     expect(toolSections(assembly)).toEqual([])
     const sdk = assembly.sections.find(section => section.name === 'tools:sdk')?.text ?? ''
+    const sections = assembly.sections.filter(s => s.text).map(s => s.name)
+    const start = sections.indexOf('context:file-reference')
+    expect(sections.slice(start, start + 3)).toEqual(['context:file-reference', 'ui:deliverable-file-references', 'tools:sdk'])
+    expect(sdk).toContain('inspect<T>(value: T): Inspected<T>')
+    expect(sdk).toContain('Module names, descriptions and function names alone do not count.')
+    expect(sdk).toContain('declaration.to_json()')
     expect(sdk).toContain('Call a tool as `await tools.<module>.<member>(args)`')
     for (const declaration of ['`tools.files.read(', '`tools.shell.bash(', '`tools.jobs.output(', '`tools.todo.write(', '`tools.skills.load(']) expect(sdk).toContain(declaration)
     expect(sdk).toContain(READ_GUIDE)

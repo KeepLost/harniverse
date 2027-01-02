@@ -14,6 +14,8 @@ The [restricted runtime](../../../../packages/ptc-runtime/ptc-runtime-node/READM
 
 ## Alternatives considered
 
+**Print every inspection.** This sends full module declarations even when a program needs a single field. The Worker instead recognizes standalone inspection statements and checks callee identity, so assigning a declaration costs no model context. `inspect` has resident overloads and describes itself. Public snapshots carry neither the binding nor its reference keys. Only a displayed declaration can report the keys for Host rendering. The extra parsing pass covers both erased bodies and checked modules.
+
 **Always run the checker.** Rebuilding a compiler project adds work to every short lookup. Explicit projects require checks; the provider can opt ordinary bodies in. **Use Node resolution.** Workspace packages and their initialization effects exceed the restricted guest's grants.
 
 ## Consequences

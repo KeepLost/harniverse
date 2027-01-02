@@ -26,8 +26,13 @@ function sandbox(entries: Entry[], result: (name: string, args: unknown) => unkn
     return Promise.resolve(result(name, args))
   }]))
   const descriptions = new WeakMap<object, () => string>()
+  const records = new WeakMap<object, unknown>()
   const vm = createContext({ tools: Object.freeze(tools),
-    register: (value: object, describe: () => string) => descriptions.set(value, describe),
+    register: (value: object, describe: () => string, _keys: string[], data: unknown) => {
+      descriptions.set(value, describe)
+      records.set(value, data)
+    },
+    record: (value: object) => records.get(value),
     inspect: (...values: object[]) => output.push(...values.map(value => descriptions.get(value)?.() ?? value)),
   })
   const projection = navigation(entries)
@@ -44,6 +49,21 @@ function sandbox(entries: Entry[], result: (name: string, args: unknown) => unkn
 }
 
 describe('authorized SDK projection', () => {
+  it('projects only public names, schemas and direct members in structured inspections', async () => {
+    const sdk = sandbox([entry('files', 'internal', { name: 'read-text', guide: 'Read', parameters: { id: 'Exact id' } }, {
+      parameters: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] },
+    }), entry('files.other.nested', 'hidden')])
+    expect(await sdk.run('return record(tools).members.files')).toEqual({ kind: 'module', path: 'tools.files', description: '' })
+    const fn = await sdk.run('return record(tools.files["read-text"])')
+    expect(fn).toEqual({ kind: 'function', path: 'tools.files["read-text"]', description: 'Read', schema: {
+      kind: 'json-schema', input: { type: 'object', properties: { id: { type: 'integer', description: 'Exact id' } }, required: ['id'] },
+      output: { type: 'string' },
+    } })
+    expect(await sdk.run('return record(tools.files).members')).toEqual({ 'read-text': fn,
+      other: { kind: 'module', path: 'tools.files.other', description: '' } })
+    expect(sdk.inspect('tools.files')).toContain('tools.files.other')
+    expect(sdk.calls).toEqual([])
+  })
   it('keeps direct entry guidance independent from runtime-specific controls', () => {
     expect(navigation([], ['context_compact']).system).toContain('Inspect compactable history')
     expect(restrictedSchema(undefined).parameters.properties).not.toHaveProperty('timeoutMs')

@@ -6,6 +6,27 @@ import { compileProject, diagnosticLocation } from '../src/project.ts'
 
 const tools = { global: 'tools', declaration: 'declare const tools: { load(args: { name: string }): Promise<{ content: string }> }' }
 
+it('displays only standalone inspect calls and chains, including aliases across files', async () => {
+  const { runtime } = await mountRuntime(new Context())
+  const body = `const show = inspect; const n = show(40); const obj = {n};
+    const tuple = inspect(n, obj); const self = inspect(inspect);
+    function local(inspect: (x: number) => number) { inspect(99) }
+    local(x => x); for (const x of [1,2]) show(n+x);
+    [9].forEach(x => inspect(x)); [3].forEach(x => {inspect(x)});
+    inspect(inspect).to_json().schema.kind; inspect([4,5]);
+    inspect('six', 7); inspect(inspect); inspect(self === inspect(self), tuple[1] === obj);`
+  for (const project of [undefined, { format: 'function-body' } as const,
+    { format: 'module', files: { 'inner.ts': body } } as const]) {
+    const program = project?.format === 'module' ? 'import "./inner.js"' : body
+    const result = await runtime.run(runtime.resolve({ program, bindings: [], restricted: project ? { project } : {} }))
+    expect(result.error).toBeUndefined()
+    expect(result.output).toHaveLength(1)
+    const block = result.output[0]
+    expect(block?.type === 'text' && block.text).toMatch(/^41\n42\n3\ntypescript\n\[4,5\]\nsix\n7\ninspect<T>[\s\S]+true\ntrue\n$/)
+    expect(JSON.stringify(result.output)).not.toMatch(/lookup|__reference|=>/)
+  }
+}, 30_000)
+
 it('resolves compiler imports and maps emitted positions without workspace or package fallback', () => {
   const module = { format: 'module' } as const
   const body = { format: 'function-body' } as const

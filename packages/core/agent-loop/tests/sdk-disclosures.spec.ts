@@ -28,6 +28,10 @@ it('type checks the actual SDK and delivers canonical object values without gran
   const adapter = new MockAdapter([
     program('bad', 'await tools.data.first({n:1}); await tools.data.first({n:"x"})'),
     program('good', 'const x = await tools.data.first({n:41}); inspect(x.n + 1)'),
+    program('private', `const [fn, mod] = inspect(tools.data.second, tools.data);
+      const data = fn.to_json(); data.description = 'edited';
+      inspect(fn.to_json().description, data.schema.input.required, data.schema.output.type,
+        Object.keys(mod.to_json().members), Object.isFrozen(fn), fn === inspect(fn))`),
     program('denied', 'await tools.data.second({n:42})'), textResponse('done'),
   ])
   ctx.llm.registerAdapter(['mock'], adapter)
@@ -40,7 +44,9 @@ it('type checks the actual SDK and delivers canonical object values without gran
   const replies = adapter.requests.slice(1).map(request => JSON.stringify(request.messages.at(-1)))
   expect(replies[0]).toContain('TS2322')
   expect(replies[1]).toContain('"text":"42')
-  expect(replies[2]).toContain('Read the current declaration for tools.data.second before calling. This call did not run.')
+  expect(replies[2]).toContain('second\\n[\\"n\\"]\\nobject\\n[\\"first\\",\\"second\\"]\\ntrue\\ntrue')
+  expect(replies[2]).not.toContain('tools.data.second(')
+  expect(replies[3]).toContain('Read the current declaration for tools.data.second before calling. This call did not run.')
 }, 30_000)
 
 it('admits SDK calls only after the request receives a trusted complete declaration', async () => {
@@ -66,7 +72,7 @@ it('admits SDK calls only after the request receives a trusted complete declarat
   const adapter = new MockAdapter([
     textResponse('auxiliary'),
     program('fake', 'inspect("tools.messages.send(args: {text: string}): Promise<string>"); inspect(await tools.ping({}))'),
-    program('first', `inspect(tools.messages); try { ${call} } catch { inspect("caught") }`),
+    program('first', `const d = inspect(tools.messages); inspect(d); try { ${call} } catch { inspect("caught") }`),
     program('retry', call), program('invalid', 'await tools.messages.send({})'), textResponse('done'),
     program('new', call), program('retry-new', call), program('denied', call), textResponse('done'),
   ])

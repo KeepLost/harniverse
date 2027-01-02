@@ -128,6 +128,8 @@ Host 负责策略、截止时间、绑定查找和进程清理。子进程负责
 
 ### 受限程序
 
+Worker 用 Acorn 解析擦除类型的函数体和编译生成的模块。通过 `inspect` 或绑定到它的局部标识符单独调用时展示各实参，独立链式表达式只展示最终值。赋值、传参和返回值（含箭头函数的表达式体）保持静默。回调中要逐项展示，请在块内写独立的 `inspect(x)` 语句。普通值保留身份，已注册对象返回本次求值内冻结的声明。`inspect(inspect)` 展示公开重载。其他求值器沿用各自的输出规则。
+
 `restricted` 每次求值都在工作线程内创建新的 QuickJS 上下文。客体可用已声明的绑定、`inspect` 和绑定错误类，无法访问宿主全局对象、宿主模块、定时器或 I/O。默认由 Host 擦除异步函数体中的类型。`restrictedMemoryBytes`（256 MiB）和 `restrictedStackBytes`（1 MiB）限制客体，`maxOutputBytes` 限制 `inspect` 文本，数值型截止时间含编译、绑定及审批等待。省略时使用配置默认值，拒绝 `null`。中止、超时和销毁会终止线程。成功结束的线程可承载下一次全新的客体。结果含 `output` 和 JSON 完成值 `value`。
 
 `restricted.project` 显式选择[经过检查的入口](../../../docs/subsystems/ptc-runtime.md#restricted-typescript-projects)，优先于 `checkRestrictedBodies`。工作线程受 V8 堆限制，按需加载 TypeScript，使用严格模式、ES2022 标准库类型和传入的声明。最多接受 128 个额外的 `.ts` 文件，源码、依赖文件名及声明共计不超过 1 MiB UTF-8。路径段使用字母、数字、下划线和连字符，以相对 `.js` 路径导入。静态和动态导入仅解析到提交的源码。诊断标明原始位置；若异常栈有可映射的帧，运行时通过 source map 定位客体异常。编译错误会阻止整次求值。运行时失败保留已完成的操作。每个项目的类型检查都需要时间，不能据此授权。

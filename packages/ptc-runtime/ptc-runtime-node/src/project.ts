@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire, SourceMap, type SourceMapPayload } from 'node:module'
 import { dirname, join, posix } from 'node:path'
 import type { PtcProject } from '@deepseek-ai/dsh-ptc-runtime'
+import { INSPECT_SIGNATURES } from '@deepseek-ai/dsh-ptc-runtime'
 import type ts from 'typescript'
 
 /** Emitted modules and their original locations, owned by one guest. */
@@ -13,6 +14,29 @@ export interface CompiledProject {
 }
 
 const main = '/src/main.ts'
+
+const runtimeTypes = `
+declare class ToolCallError extends Error { readonly toolName: string }
+declare const inspectionType: unique symbol;
+interface Inspectable<D> { readonly [inspectionType]: D }
+type Inspected<T> = T extends Inspectable<infer D> ? D : T;
+interface PublicMember { path: string; description: string }
+interface SchemaNode { type?: string; required?: string[]; properties?: Record<string, SchemaNode>; items?: SchemaNode; [field: string]: unknown }
+interface ToolInfo extends PublicMember {
+  kind: 'function'; schema: {kind: 'json-schema'; input: SchemaNode; output: SchemaNode};
+  relations?: {to: string; when?: string}[];
+}
+interface ModuleInfo extends PublicMember { kind: 'module'; members: Record<string, ToolInfo | (PublicMember & {kind:'module'})> }
+interface Declaration<T extends PublicMember & {kind:string}> { readonly kind: T['kind']; readonly path: string; to_json(): T }
+type ModuleDeclaration = Declaration<ModuleInfo>;
+type FunctionDeclaration<T extends PublicMember & {kind:'function'} = ToolInfo> = Declaration<T>;
+type SdkModule<T> = Inspectable<ModuleDeclaration> & {
+  [K in keyof T]: T[K] extends (...args: never[]) => unknown ? T[K] & Inspectable<FunctionDeclaration> : T[K]
+};
+interface Inspector extends Inspectable<FunctionDeclaration<PublicMember & {kind:'function'; schema:{kind:'typescript'; signatures:string[]}}>> {
+  ${INSPECT_SIGNATURES.map(signature => signature.slice('inspect'.length)).join(';\n')}
+}
+declare const inspect: Inspector;`
 
 /**
  * Locate a compiler diagnostic without assigning global errors to user code.
@@ -44,7 +68,7 @@ export function compileProject(program: string, project: PtcProject, declaration
   const library = dirname(compiler.getDefaultLibFilePath(options))
   const files = new Map<string, string>([
     [main, body ? `export default (async () => {\n${program}\n})()` : program],
-    ['/runtime.d.ts', 'declare function inspect(...values: unknown[]): void; declare class ToolCallError extends Error { readonly toolName: string }'],
+    ['/runtime.d.ts', runtimeTypes],
   ])
   declarations.forEach((text, i) => files.set(`/root${i}.d.ts`, text))
   for (const [name, source] of Object.entries(project.files ?? {})) {

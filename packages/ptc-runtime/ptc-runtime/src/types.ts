@@ -37,7 +37,10 @@ export interface PtcRestrictedRoot {
   readonly global: string
   /** Ambient TypeScript declarations for this root; never evaluated. */
   readonly declaration: string
-  /** Trusted initializer body. `register(value, describe, keys)` associates identity with a description and optional keys. */
+  /**
+   * Trusted initializer body. `register(value, describe, keys?, data?, heading?)` associates identity with display text,
+   * reference keys, public declaration data and an optional heading before reported members.
+   */
   readonly setup?: string
   /** Receives deduplicated keys for inspected identities on this root instead of printing the description. */
   readonly onReference?: (key: string) => void

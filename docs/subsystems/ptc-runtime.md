@@ -142,6 +142,8 @@ type PtcProgramFormat = 'function-body' | 'repl' | 'script'
 
 `PtcRestrictedRun.roots` attaches one `PtcRestrictedRoot` per participating binding global. Each supplies an ambient `declaration`, optional trusted `setup` and optional `onReference`. The runtime keeps inspection identities local to this evaluation. All roots and modules share the same grants. Only pass trusted host code as setup or bootstrap; put submitted source in the project.
 
+Restricted `inspect` returns a registered value's declaration, or the value itself. Multiple arguments yield a tuple. A declaration exposes `kind`, `path` and `to_json()` for a fresh public snapshot. Only display of a registered identity can report its keys. See the [Node display rules](../../packages/ptc-runtime/ptc-runtime-node/README.md#restricted-programs).
+
 ## Bindings: host functions as program globals
 
 Each `PtcBindingNamespace` becomes a global object of async callables; PTC passes `tools`. Arguments must be lossless JSON; resolutions also support host-issued `PtcImage` values (a stored image with its program-readable path, emitted by inspection when selected) and `PtcInspectableValue` values (a JSON object or array whose unchanged inspection renders host-authored text). Providers enforce their own transport caps; the seam sets no uniform binding-byte limit. An optional error-class descriptor creates program-visible typed rejections without naming a consumer inside the runtime. Binding names are own properties, so `__proto__` cannot traverse a prototype:

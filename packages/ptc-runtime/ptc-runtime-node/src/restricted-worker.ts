@@ -12,6 +12,10 @@
  */
 
 import { parentPort } from 'node:worker_threads'
+import { randomUUID } from 'node:crypto'
+import { parse, type AnyNode } from 'acorn'
+import { simple } from 'acorn-walk'
+import { INSPECT_DESCRIPTION, INSPECT_SIGNATURES } from '@deepseek-ai/dsh-ptc-runtime'
 import { getQuickJS } from 'quickjs-emscripten'
 import type { QuickJSHandle, QuickJSWASMModule } from 'quickjs-emscripten'
 import type { PtcProject } from '@deepseek-ai/dsh-ptc-runtime'
@@ -96,23 +100,77 @@ const PRELUDE = `(() => {
   globalThis.inspect = (...values) => __emit(values.map((value) => typeof value === 'string' ? value : JSON.stringify(value) ?? String(value)).join('\\n') + '\\n');
 })();`
 
-/** Capture a single private inspection table before executing any project source. */
-const environment = (roots: RestrictedRunMessage['roots']): string => `(() => {
+/** Only a discarded expression can display. Keep argument evaluation, receivers and nested statements intact. */
+function displayStatements(source: string, helper: string, module: boolean): string {
+  const edits: [number, string, number?][] = []
+  simple(parse(source, { ecmaVersion: 'latest', sourceType: module ? 'module' : 'script', preserveParens: true }), {
+    ExpressionStatement(statement) {
+      const { expression } = statement
+      let node: AnyNode = expression
+      let callee: string | undefined
+      let end = 0
+      while (true) {
+        if (node.type === 'CallExpression') {
+          if (node.callee.type === 'Identifier' && node.callee.name !== 'eval') {
+            callee = source.slice(node.callee.start, node.callee.end)
+            end = node.callee.end
+            break
+          }
+          node = node.callee
+        } else if (node.type === 'MemberExpression') node = node.object
+        else if (node.type === 'ChainExpression' || node.type === 'ParenthesizedExpression' || node.type === 'AwaitExpression') {
+          node = node.type === 'AwaitExpression' ? node.argument : node.expression
+        } else return
+      }
+      if (node === expression) edits.push([node.start, `${helper}(`], [end, ')'])
+      else {
+        // Bind once, even for a global getter. Keep awaits and yields in their original function.
+        const local = `${helper}_fn`
+        edits.push([statement.start, `{const ${local}=${callee};${helper}(${local},true)(`],
+          [node.start, local, end], [expression.end, ')'], [statement.end, '}'])
+      }
+    },
+  })
+  let offset = 0
+  const parts: string[] = []
+  for (const [at, insertion, resume = at] of edits.sort(([a], [b]) => a - b)) {
+    parts.push(source.slice(offset, at), insertion)
+    offset = resume
+  }
+  return parts.join('') + source.slice(offset)
+}
+
+/** Capture identities and the presentation hook before executing any project source. */
+const environment = (roots: RestrictedRunMessage['roots'], helper: string): string => `const ${helper} = (() => {
   const print = inspect, reference = __reference;
-  const descriptions = new WeakMap();
-  const lookup = descriptions.get.bind(descriptions);
-  const register = (root, report) => (value, describe, keys) => {
-    descriptions.set(value, report && keys
-      ? () => { for (let i=0; i<keys.length; i++) reference(keys[i], root); }
-      : () => print(describe()));
+  const declarations = new WeakMap(), descriptions = new WeakMap();
+  const lookup = declarations.get.bind(declarations), describe = descriptions.get.bind(descriptions);
+  const parse = JSON.parse, stringify = JSON.stringify;
+  const proto = Object.freeze(Object.defineProperty(Object.create(null), 'to_json', {
+    value() { return parse(describe(this).json); }
+  }));
+  const register = (root, report) => (value, render, keys, data, heading) => {
+    const d = Object.freeze(Object.create(proto, { kind: { value: data?.kind }, path: { value: data?.path } }));
+    declarations.set(value, d);
+    descriptions.set(d, { json: stringify(data), show: report && keys
+      ? () => { if (heading) print(heading); for (let i=0; i<keys.length; i++) reference(keys[i], root); }
+      : () => print(render()) });
   };
   ${roots.map(root => `((register) => { ${root.setup ?? ''}\n})(register(${JSON.stringify(root.global)}, ${String(root.report)}));`).join('\n')}
-  globalThis.inspect = (...values) => {
-    for (const value of values) {
-      const show = lookup(value);
-      if (show) show(); else print(value);
+  const view = (...values) => {
+    for (let i=0; i<values.length; i++) values[i] = lookup(values[i]) ?? values[i];
+    return values.length === 1 ? values[0] : values;
+  };
+  const show = (...values) => {
+    for (let i=0; i<values.length; i++) {
+      const value = values[i], info = describe(lookup(value) ?? value);
+      if (info) info.show(); else print(typeof value === 'function' ? '[Function]' : value);
     }
   };
+  const builtin = ${JSON.stringify({ kind: 'function', path: 'inspect', description: INSPECT_DESCRIPTION, schema: { kind: 'typescript', signatures: INSPECT_SIGNATURES } })};
+  register('', false)(view, () => builtin.schema.signatures.join('\\n') + '\\n' + builtin.description, undefined, builtin);
+  globalThis.inspect = view;
+  return (fn, chain) => fn === view ? show : chain ? () => {} : fn;
 })()`
 
 /** One null-prototype object per namespace, with one function per binding member. */
@@ -136,6 +194,8 @@ const messageOf = (error: unknown): string => error instanceof Error ? error.mes
  */
 export async function run(message: RestrictedRunMessage, QuickJS: QuickJSWASMModule): Promise<void> {
   let project: CompiledProject | undefined
+  const helper = `__display_${randomUUID().replaceAll('-', '')}`
+  let body = message.program
   if (message.project) {
     try {
       project = compileProject(message.program, message.project, message.roots.map(root => root.declaration))
@@ -147,6 +207,15 @@ export async function run(message: RestrictedRunMessage, QuickJS: QuickJSWASMMod
       post({ type: 'done', ok: true })
       return
     }
+  }
+  try {
+    if (project) {
+      const modules = new Map(Array.from(project.modules, ([name, code]) => [name, displayStatements(code, helper, true)]))
+      project = { ...project, modules }
+    } else body = displayStatements(body, helper, false)
+  } catch (error) {
+    post({ type: 'done', ok: false, error: { message: messageOf(error) } })
+    return
   }
   const runtime = QuickJS.newRuntime()
   if (project) {
@@ -260,14 +329,15 @@ export async function run(message: RestrictedRunMessage, QuickJS: QuickJSWASMMod
   const prepared = evaluate(ERROR_CLASS(message.errorClass))
     && evaluate(PRELUDE)
     && (message.namespaces.length === 0 || evaluate(NAMESPACES(message.namespaces)))
-    && (message.roots.length === 0 || evaluate(environment(message.roots)))
+    && (message.roots.length === 0 || evaluate(environment(message.roots, helper)))
     && (message.bootstrap === undefined || evaluate(message.bootstrap))
+    && (message.roots.length > 0 || evaluate(environment(message.roots, helper)))
     && evaluate('delete globalThis.__reference')
   if (prepared) {
     try {
       const program = vm.unwrapResult(project
         ? vm.evalCode('import("./main.js").then(entry => entry.default)', '/src/entry.js', { type: 'global' })
-        : vm.evalCode(message.program))
+        : vm.evalCode(body))
       const then = vm.getProp(program, 'then')
       const ok = vm.getProp(globals, '__ok')
       const failed = vm.getProp(globals, '__err')

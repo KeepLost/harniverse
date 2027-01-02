@@ -18,7 +18,7 @@ When `read` is effective, the Provider adds one stable instruction telling the m
 
 #### Token effect
 
-The guidance consumes a small fixed prompt suffix. Candidate labels, directory listings, and file contents do not enter the request unless the model calls `read`.
+The guidance occupies a short section at order 98, before Web file delivery instructions. Suggestions add no file content to the request.
 
 #### KV Cache effect
 

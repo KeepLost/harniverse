@@ -16,7 +16,7 @@ interface ApplyPatchArgs extends FsEscalationArgs { input: string }
  */
 export function applyApplyPatchTool(ctx: Context, sandbox: FsSandboxController): void {
   ctx.systemPrompt.section({
-    name: 'tool:apply_patch', order: 103,
+    name: 'tool:apply_patch', order: 103.5,
     tools: ['apply_patch'],
     text: 'Prefer apply_patch over separate edit calls for changes across files or separated regions. '
         + 'Give every hunk enough surrounding context lines to match one place in the current file. '

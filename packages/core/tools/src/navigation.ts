@@ -8,6 +8,7 @@
  */
 
 import { createHash } from 'node:crypto'
+import { INSPECT_DESCRIPTION, INSPECT_SIGNATURES } from '@deepseek-ai/dsh-ptc-runtime'
 import type { ToolDefinition } from './index.ts'
 import { isPlainJsonRecord } from './json-schema.ts'
 import { jsonSchemaToTs, projectBindingSchema } from './ts-types.ts'
@@ -73,6 +74,7 @@ interface CatalogMember {
   readonly path: string
   readonly description: string
   readonly signature: string
+  readonly schema: { kind: 'json-schema'; input: Record<string, unknown>; output: unknown }
   readonly relations: readonly { to: string; when: string }[]
 }
 
@@ -135,8 +137,8 @@ function typeText(schema: unknown): string {
   return jsonSchemaToTs(schema, 1).replaceAll('\n', '\n    ')
 }
 
-/** `tools.files.read(args: {…}): Promise<string>` — the declaration a member is known by. */
-function signature(path: string, { definition, confined }: NavigationEntry): string {
+/** The caller's effective schema, with SDK field help applied to the same input the executor validates. */
+function publicSchema({ definition, confined }: NavigationEntry): CatalogMember['schema'] {
   const { parameters } = projectBindingSchema(definition, confined)
   const descriptions = definition.sdk?.parameters
   let input = parameters
@@ -148,7 +150,7 @@ function signature(path: string, { definition, confined }: NavigationEntry): str
     }
     input = { ...parameters, properties }
   }
-  return `${path}(args: ${typeText(input)}): Promise<${typeText(definition.output.schema)}>`
+  return { kind: 'json-schema', input, output: definition.output.schema }
 }
 
 /** Sort and deduplicate entries so the projection is independent of registration order. */
@@ -180,12 +182,14 @@ function catalog(entries: readonly NavigationEntry[]): CatalogModule[] {
       group.origin = provider
     }
     const path = paths.get(definition.name) as string
+    const schema = publicSchema(entry)
     group.members.push({
       binding: definition.name,
       name: definition.sdk?.name ?? definition.name,
       path,
       description: line(definition.sdk?.guide ?? definition.description),
-      signature: signature(path, entry),
+      schema,
+      signature: `${path}(args: ${typeText(schema.input)}): Promise<${typeText(schema.output)}>`,
       // A relation the session cannot reach — unregistered, disabled, or
       // misspelled — is dropped; the member stays usable on its own.
       relations: (definition.sdk?.relations ?? [])
@@ -203,11 +207,19 @@ function catalog(entries: readonly NavigationEntry[]): CatalogModule[] {
   }))
 }
 
-const USAGE = `## Using the tools SDK
+const USAGE = `## Built-in function: inspect
 
-Inside \`run_code\`, \`inspect(tools)\` lists available modules. \`inspect(tools.<module>)\` shows the module's declarations. \`inspect(tools.<module>.<member>)\` shows one declaration, usage notes and related functions. Call a tool as \`await tools.<module>.<member>(args)\` (quoted access for exotic names).
+${INSPECT_SIGNATURES.map(signature => `\`${signature}\``).join('\n')}
 
-Before using a function for the first time in this session, read its complete declaration unless it is already documented below. Inspect one or more paths and end the program. Read the declarations in the next step before writing calls. Reuse previously read declarations even after compaction. Inspect again if unsure. If a declaration changes, read the updated declaration before retrying that call.
+${INSPECT_DESCRIPTION}
+
+Declarations show public interfaces. \`declaration.to_json()\` returns a fresh object with kind, path and description. Functions include schema (input and output JSON Schemas for tools, TypeScript signatures for inspect) and optional relations. Modules include members keyed by name, with direct function descriptions and child module summaries.
+
+## Using the tools SDK
+
+\`inspect(tools)\` lists modules. \`inspect(tools.<module>)\` displays its direct functions. \`inspect(tools.<module>.<member>)\` displays one complete declaration. Call a tool as \`await tools.<module>.<member>(args)\` (quoted access for exotic names).
+
+Before the first call in this session, you must use \`inspect\` to display the function's complete signature unless already provided in full. Module names, descriptions and function names alone do not count. Storing a declaration or extracting fields does not count. Inspect one or more functions or their module, end the program and read the signatures in the next step before writing calls. Reuse previously read declarations even after compaction. Inspect again if unsure. If a declaration changes, read the updated declaration before retrying that call.
 
 Show selected values and images with \`inspect(...values)\`. Other intermediate results stay inside the program. Each program starts fresh. Failed calls throw \`ToolCallError\`; completed operations are retained.`
 
@@ -247,14 +259,12 @@ function ambient(modules: CatalogModule[]): string {
     }
     for (const member of module.members) current.methods.push(`${JSON.stringify(member.name)}${member.signature.slice(member.path.length)};`)
   }
-  const render = (part: Node): string => `{${part.methods.join('\n')}${[...part.children].map(([key, child]) => `readonly ${JSON.stringify(key)}: ${render(child)};`).join('\n')}}`
+  const render = (part: Node): string => `SdkModule<{${part.methods.join('\n')}${[...part.children].map(([key, child]) => `readonly ${JSON.stringify(key)}: ${render(child)};`).join('\n')}}>`
   return `type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };\ndeclare const tools: ${render(root)};`
 }
 
 /** The guest-side `describe`, as source: the host never interprets tool descriptions, only the guest prints them. */
 const DESCRIBE = `function describe(node) {
-  if (node.kind === 'value') return node.value;
-  if (node.kind === 'root') return node.catalog.map(module => module.path + (module.overview ? ' — ' + module.overview : '')).join('\\n');
   const module = node.module;
   if (node.kind === 'module') return module.path + (module.overview ? ' — ' + module.overview : '') + '\\n' + module.members.map(member => '  ' + member.signature + (member.description ? ' — ' + member.description : '')).join('\\n');
   const member = node.member;
@@ -307,22 +317,45 @@ export function navigation(entries: readonly NavigationEntry[], direct: readonly
     ...external.length > 0 ? ['External tools declared up front:', ...external] : [],
   ].join('\n')
   const setup = `(() => {
-  const catalog = ${JSON.stringify(modules)};
+  const catalog = JSON.parse(${JSON.stringify(JSON.stringify(modules))});
   const set = (object, key, value) => Object.defineProperty(object, key, { value, enumerable: true, writable: true, configurable: true });
   // The runtime installs the bindings as a flat name-keyed \`tools\`; the module tree replaces it.
   const bindings = globalThis.tools;
   const tools = {};
-  register(tools, () => describe({ kind: 'root', catalog }));
+  const tree = new Map([[tools, { path: 'tools', members: Object.create(null), keys: [] }]]);
   for (const module of catalog) {
     let node = tools;
-    for (const part of module.segments) { if (!Object.hasOwn(node, part)) set(node, part, {}); node = node[part]; }
-    register(node, () => describe({ kind: 'module', module }), module.members.map(m => m.binding));
+    for (const part of module.segments) {
+      if (!Object.hasOwn(node, part)) {
+        const parent = tree.get(node);
+        const path = parent.path + (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(part) ? '.' + part : '[' + JSON.stringify(part) + ']');
+        const child = {};
+        set(node, part, child);
+        const summary = { kind: 'module', path, description: '' };
+        parent.members[part] = summary;
+        tree.set(child, { path, summary, members: Object.create(null), keys: [] });
+      }
+      node = node[part];
+    }
+    const group = tree.get(node);
+    group.module = module;
+    if (group.summary) group.summary.description = module.overview;
     for (const member of module.members) {
       const fn = bindings?.[member.binding];
       if (typeof fn !== 'function') continue;
       set(node, member.name, fn);
-      register(fn, () => describe({ kind: 'member', member }), [member.binding]);
+      const { path, description, schema, relations } = member;
+      const data = { kind: 'function', path, description, schema, ...(relations.length ? { relations } : {}) };
+      group.members[member.name] = data;
+      group.keys.push(member.binding);
+      register(fn, () => describe({ kind: 'member', member }), [member.binding], data);
     }
+  }
+  for (const [node, { path, module, members, keys }] of tree) {
+    const description = module?.overview ?? '';
+    const children = Object.values(members).filter(m => m.kind === 'module').map(m => m.path + (m.description ? ' — ' + m.description : '')).join('\\n');
+    const render = () => [module && describe({ kind: 'module', module }), children].filter(Boolean).join('\\n');
+    register(node, render, keys.length ? keys : undefined, { kind: 'module', path, description, members }, children);
   }
   globalThis.tools = tools;
   ${DESCRIBE}

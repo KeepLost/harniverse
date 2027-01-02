@@ -142,6 +142,8 @@ type PtcProgramFormat = 'function-body' | 'repl' | 'script'
 
 `PtcRestrictedRun.roots` 为参与的各绑定全局对象关联一个 `PtcRestrictedRoot`。每个根提供环境声明 `declaration`，可选可信 `setup` 和 `onReference`。运行时仅在本次求值内记录查阅对象身份。所有根和模块共享本次授权。setup 和 bootstrap 只接受可信宿主代码；提交的源码放入项目。
 
+受限环境的 `inspect` 对已注册的值返回声明，对其他值返回原值。多个参数返回元组。声明公开 `kind`、`path` 和返回独立公开快照的 `to_json()`。仅展示已登记身份时能上报它的引用键。详见 [Node 展示规则](../../packages/ptc-runtime/ptc-runtime-node/README.md#restricted-programs)。
+
 ## 绑定：宿主函数作为程序全局变量
 
 每个 `PtcBindingNamespace` 成为一个异步可调用函数的全局对象；PTC 传入 `tools`。参数必须是无损 JSON；返回值还支持宿主签发的 `PtcImage` 值（带程序可读路径的已存图像，被选中检视时输出）与 `PtcInspectableValue` 值（未改动地检视时按宿主文本渲染的 JSON 对象或数组）。提供方强制各自的传输上限；seam 不设统一的绑定字节上限。可选错误类描述符创建程序可见的类型化拒绝，无需在运行时内点名消费方。绑定名是自有属性，因此 `__proto__` 不能遍历原型：

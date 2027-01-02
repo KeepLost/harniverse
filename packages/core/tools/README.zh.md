@@ -39,6 +39,8 @@ tools:
 
 `navigation(entries)` 从同一份有序目录投影启用的工具。`tools` 根初始化代码构建 SDK 树，为 `inspect` 注册对象身份。按需生成的环境声明使用同一批签名，包括按需函数。受限调用返回声明的 JSON 值，包括图像元数据。类型检查不授予访问权。系统段落包含用法和进程内常驻声明。外部模块及其常驻声明进入标有 `interpolate: false` 的运行时上下文。不可达的关联目标会被省略。
 
+启用 SDK 的工具方案在系统段落中常驻 `inspect` 文档。模型尚未收到函数完整签名时，必须先用 `inspect(fn)` 或查阅其模块展示声明，下一步读到结果后再调用。名字、保存在变量里的声明和打印的 JSON 都不能建立披露记录。`const d = inspect(fn)` 静默取得声明，`inspect(d)` 展示它。`d.to_json()` 返回独立副本，含 `kind`、`path`、`description`、`schema` 下的有效输入输出及可选 `relations`。模块的 `members` 包含直属函数和子模块摘要。展示签名占用结果预算，静默读取不占用。
+
 采用[工具方案](../../../.agents/notes/implemented/architecture/2026-12-31-session-tool-plans-and-restricted-ptc.md)时，`run_code` 要求受限求值，不保留状态，不能沙箱提权。注册表仅为可达的 Native 工具保留专门的直调指引。SDK 函数使用声明及 guide。空方案不渲染 SDK 使用规则。
 
 提供方用 `sdk.module` 与 `sdk.name` 指定模块与成员名，默认是根模块和注册名。`overview` 说明何时使用模块、能完成什么，`guide` 说明函数用途和易错点，缺省时使用工具描述。`parameters` 只替换字段说明，类型仍来自输入输出 schema。`relations` 指向其他可达成员。注册名仍用于权限、执行和持久化。

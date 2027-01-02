@@ -243,7 +243,7 @@ describe('tool plan management', () => {
     expect(await names()).toEqual([['tool:write', 'write GUIDANCE']])
     expect(await contexts()).toEqual([])
     expect(ctx.tools.entries(agent).map(entry => entry.definition.name)).toEqual(['read'])
-    expect(navigation(ctx.tools.entries(agent)).setup).toContain('"description":"READ GUIDE"')
+    expect(navigation(ctx.tools.entries(agent)).setup).toContain('\\"description\\":\\"READ GUIDE\\"')
     expect(navigation(ctx.tools.entries(agent)).system).not.toContain('GUIDANCE')
 
     ctx.tools.applyToolPlan(agent, draft('development', [{ id: 'read', mode: 'resident', native: false }]))

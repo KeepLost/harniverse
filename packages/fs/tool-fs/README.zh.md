@@ -147,6 +147,8 @@ Use the edit tool for targeted changes to existing text files. It replaces liter
 
 #### 模型看到的内容
 
+当三者均可见时，`apply_patch` 的直调指引位于 `glob` 与 `grep` 之间，顺序不受插件加载先后影响。
+
 写入精确返回五行包络：`<path><displayPath></path>`、`<type>file</type>`、`<content>`、`Created file` 或 `Updated file`，以及 `</content>`。编辑精确返回 `The file <displayPath> has been updated successfully.`；对于 `replace_all`，精确返回 `The file <displayPath> has been updated. All occurrences were successfully replaced.`。完整写入或替换文本仍保留在 assistant 工具调用参数中。
 
 #### Token 影响
