@@ -8640,7 +8640,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PtcRestrictedRun',
-    declaration: 'export interface PtcRestrictedRun {\n    bootstrap?: string;\n}',
+    declaration: 'export interface PtcRestrictedRun {\n    bootstrap?: string;\n    onReference?: (key: string) => void;\n}',
   },
   {
     name: 'PtcRunFailure',
@@ -10408,7 +10408,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolNavigation',
-    declaration: 'export interface ToolNavigation {\n    readonly name?: string;\n    readonly parameters?: Readonly<Record<string, string>>;\n    readonly module?: string;\n    readonly overview?: string;\n    readonly guide?: string;\n    readonly relations?: readonly ToolNavigationRelation[];\n}',
+    declaration: 'export interface ToolNavigation {\n    readonly revision?: string;\n    readonly name?: string;\n    readonly parameters?: Readonly<Record<string, string>>;\n    readonly module?: string;\n    readonly overview?: string;\n    readonly guide?: string;\n    readonly relations?: readonly ToolNavigationRelation[];\n}',
   },
   {
     name: 'ToolNavigationRelation',

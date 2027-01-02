@@ -7,6 +7,7 @@
  * @module @deepseek-ai/dsh-tools/src/navigation
  */
 
+import { createHash } from 'node:crypto'
 import type { ToolDefinition } from './index.ts'
 import { isPlainJsonRecord } from './json-schema.ts'
 import { jsonSchemaToTs, projectBindingSchema } from './ts-types.ts'
@@ -21,6 +22,8 @@ export interface ToolNavigationRelation {
 
 /** Provider-declared SDK metadata: where a tool lives, what it is for, and what it leads to. */
 export interface ToolNavigation {
+  /** Change this for behavioral changes such as defaults absent from the schema. */
+  readonly revision?: string
   /** Member key within the module. Defaults to the registered tool name. */
   readonly name?: string
   /** Short SDK-specific descriptions for existing input fields; types and requiredness stay canonical. */
@@ -52,6 +55,8 @@ export interface NavigationEntry {
 
 /** The three projections of one catalog. */
 export interface NavigationProjection {
+  readonly documents: ReadonlyMap<string, string>
+  readonly external: ReadonlySet<string>
   /** Trusted JavaScript run once in the guest before the program: installs `tools` and widens `inspect`. */
   readonly setup: string
   /** Usage, resident declarations and a directory of in-process modules. */
@@ -79,6 +84,29 @@ interface CatalogModule {
 }
 
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/
+
+/** Preserve property names (including `description`) and literal data while omitting schema annotations. */
+function canonical(value: unknown, key = ''): unknown {
+  if (Array.isArray(value)) {
+    const items = value.map(item => canonical(item, key === 'enum' ? 'literal' : ''))
+    return ['required', 'enum', 'type'].includes(key) ? items.map(item => JSON.stringify(item)).sort() : items
+  }
+  if (!isPlainJsonRecord(value)) return value
+  const properties = key === 'properties' || key === '$defs'
+  const literal = ['const', 'default', 'literal'].includes(key)
+  return Object.keys(value).sort().filter(k => properties || literal || !['description', 'title', 'examples', '$comment'].includes(k))
+    .map(k => [k, canonical(value[k], literal ? 'literal' : properties ? '' : k)])
+}
+
+/**
+ * @param entry - Effective SDK binding, including any confinement projection.
+ * @returns A stable identity for the operation and its callable contract across registrations.
+ */
+export function contractVersion({ definition: d, module, confined }: NavigationEntry): string {
+  const contract = [d.providerId ?? 'builtin', d.operationId ?? d.name, d.name, module, d.sdk?.name ?? d.name,
+    d.sdk?.revision, canonical(projectBindingSchema(d, confined).parameters), canonical(d.output.schema)]
+  return createHash('sha256').update(JSON.stringify(contract)).digest('hex')
+}
 
 /**
  * Format the SDK path used in declarations and call diagnostics.
@@ -171,9 +199,22 @@ function catalog(entries: readonly NavigationEntry[]): CatalogModule[] {
   }))
 }
 
-const USAGE = `## Tools through \`tools\`
+const USAGE = `## Using the tools SDK
 
-Call a tool as \`await tools.<module>.<member>(args)\` (quoted access for exotic names). Knowing the path is enough to call. \`inspect(tools)\` lists the modules this session may use; \`inspect(tools.<module>)\` lists one module's members; \`inspect(tools.<module>.<member>)\` shows one declaration and what it relates to. \`inspect\` reads descriptions only — it never runs a tool. Every call resolves to its declared value and rejects with \`ToolCallError\` on failure. Show selected values and images with \`inspect(...values)\`; other intermediate results stay out of the conversation.`
+Inside \`run_code\`, \`inspect(tools)\` lists available modules. \`inspect(tools.<module>)\` shows the module's declarations. \`inspect(tools.<module>.<member>)\` shows one declaration, usage notes and related functions. Call a tool as \`await tools.<module>.<member>(args)\` (quoted access for exotic names).
+
+Before using a function for the first time in this session, read its complete declaration unless it is already documented below. Inspect one or more paths and end the program. Read the declarations in the next step before writing calls. Reuse previously read declarations even after compaction. Inspect again if unsure. If a declaration changes, read the updated declaration before retrying that call.
+
+Show selected values and images with \`inspect(...values)\`. Other intermediate results stay inside the program. Each program starts fresh. Failed calls throw \`ToolCallError\`; completed operations are retained.`
+
+const groups = [
+  ['Development', 'files code shell terminal jobs artifacts'],
+  ['Information and interaction', 'web skills plan compaction'],
+  ['Task management', 'todo goals schedule hooks resources'],
+  ['Sessions and delegation', 'sessions subagents subagents.profiles workflow'],
+  ['Communication', 'network pubsub'],
+  ['Runtime extensions', 'cordis cordis.inspect'],
+] as const
 
 /** One resident declaration line, shared by the prompt and the context listing. */
 function declaration(member: CatalogMember): string {
@@ -204,30 +245,51 @@ const DESCRIBE = `function describe(node) {
  * {@link NavigationProjection.system}, external ones in
  * {@link NavigationProjection.context}.
  * @param entries - the enabled tools with their module and residency.
+ * @param direct - Direct entry points in addition to run_code.
  * @returns the bootstrap, the system text, and the context text.
  */
-export function navigation(entries: readonly NavigationEntry[]): NavigationProjection {
+export function navigation(entries: readonly NavigationEntry[], direct: readonly string[] = []): NavigationProjection {
   const modules = catalog(entries)
   const resident = residentNames(entries)
   const declared = (module: CatalogModule): string[] => module.members.filter(member => resident.has(member.binding)).map(declaration)
   const local = modules.filter(module => !module.external)
   const listing = (module: CatalogModule): string => `- ${module.path}${module.overview.length > 0 ? ` — ${module.overview}` : ''}`
+  const index = (m: CatalogModule): string => `  Index: ${m.members.map(member => member.name).join(', ')}`
+  const grouped = new Map<string, string[]>()
+  for (const m of local) {
+    const title = groups.find(([, names]) => names.split(' ').includes(m.segments.join('.')))?.[0] ?? 'Other tools'
+    if (!grouped.has(title)) grouped.set(title, [])
+    grouped.get(title)?.push(listing(m), index(m))
+  }
   const directory = [
     '## Tool directory',
-    'When a module matches the task, inspect it for available functions and their input and output types.',
-    ...local.map(listing),
+    'This index lists names for discovery only. Inspect functions for complete declarations.',
+    ...[...groups.map(([title]) => title), 'Other tools'].flatMap((title) => {
+      const rows = grouped.get(title)
+      return rows === undefined ? [] : [`### ${title}`, ...rows]
+    }),
   ].join('\n')
-  const system = [USAGE, ...local.flatMap(declared), ...local.length > 0 ? [directory] : []].join('\n\n')
+  const intro = ['# Tools', 'Call these top-level tools directly:',
+    '- `run_code` — Run TypeScript to use the tools SDK, combine operations and process their results.',
+    ...direct.map(name => name === 'context_compact'
+      ? '- `context_compact` — Inspect compactable history or summarize older details to free context. Call it outside the program.'
+      : `- \`${name}\` — See its top-level tool declaration.`)].join('\n')
+  const upfront = local.flatMap(declared)
+  const system = [intro, USAGE, ...local.length > 0 ? [directory] : [],
+    ...upfront.length > 0 ? ['## Frequently used functions', ...upfront] : []].join('\n\n')
   const providers = modules.filter(module => module.external)
   const external = providers.flatMap(declared)
   const context = providers.length === 0 ? '' : [
     '### Tool modules available through `tools`',
-    ...providers.map(module => `${listing(module)} (${module.origin})`),
+    ...providers.flatMap(module => [`${listing(module)} (${module.origin})`, index(module)]),
     ...external.length > 0 ? ['External tools declared up front:', ...external] : [],
   ].join('\n')
   const setup = `(() => {
   const catalog = ${JSON.stringify(modules)};
   const print = globalThis.inspect;
+  const reference = globalThis.__reference;
+  const refs = new WeakMap();
+  const lookup = refs.get.bind(refs);
   const set = (object, key, value) => Object.defineProperty(object, key, { value, enumerable: true, writable: true, configurable: true });
   // The runtime installs the bindings as a flat name-keyed \`tools\`; the module tree replaces it.
   const bindings = globalThis.tools;
@@ -237,16 +299,25 @@ export function navigation(entries: readonly NavigationEntry[]): NavigationProje
     let node = tools;
     for (const part of module.segments) { if (!Object.hasOwn(node, part)) set(node, part, {}); node = node[part]; }
     set(node, '__sdk', { kind: 'module', module });
+    refs.set(node, module.members.map(m => m.binding));
     for (const member of module.members) {
       const fn = bindings?.[member.binding];
       if (typeof fn !== 'function') continue;
       Object.defineProperty(fn, '__sdk', { value: { kind: 'member', module, member }, configurable: true });
       set(node, member.name, fn);
+      refs.set(fn, [member.binding]);
     }
   }
   globalThis.tools = tools;
   ${DESCRIBE}
-  globalThis.inspect = (...values) => { for (const value of values) print(describe(value?.__sdk ?? { kind: 'value', value })); };
+  globalThis.inspect = (...values) => {
+    for (const value of values) {
+      const keys = lookup(value);
+      if (reference && keys) { for (const key of keys) reference(key); }
+      else print(describe(value?.__sdk ?? { kind: 'value', value }));
+    }
+  };
 })();`
-  return { setup, system, context }
+  const documents = new Map(modules.flatMap(m => m.members.map(member => [member.binding, declaration(member)] as const)))
+  return { setup, system, context, documents, external: new Set(providers.flatMap(m => m.members.map(member => member.binding))) }
 }

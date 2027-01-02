@@ -9,6 +9,8 @@ kind: "package-reference"
 
 ## 概述
 
+受限引导脚本可以捕获 `__reference`，把引用键送给 `onReference`。程序开始前运行时移除此入口。
+
 使用 `dsh-ptc-runtime` 执行调用宿主异步函数的模型程序。请求返回无损 JSON、有序输出片段或结构化失败；Promise 拒绝表示调用方误用。绑定返回值还可携带宿主签发的 `PtcImage` 值与 `PtcInspectableValue` 文本，请求也可丢弃完成值而不校验。提供方隔离不同状态所有者，并声明源码是异步函数体、REPL 语句还是脚本。`retainsState` 报告提供方是否为显式所有者保留内存，直到释放，但不会从 Session 恢复这些内存。语言与隔离描述符标识语法和执行基底，不提供安全保证。
 
 ## 目录

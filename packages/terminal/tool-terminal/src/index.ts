@@ -201,6 +201,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'terminal_send',
+    sdk: { module: 'terminal', name: 'send', overview: 'Exchange input with interactive processes.', guide: 'Submits Enter by default. Idle or timeout does not prove exit. Background sends return a job ID.' },
     description: 'Send text to a persistent terminal. By default Enter is submitted and the call waits for a prompt, stdin wait, output silence, timeout, or session exit.'
       + (enableRunInBackground ? ' Background mode returns a job id for job_output/job_kill.' : ''),
     parameters: {
@@ -334,6 +335,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'terminal_signal',
+    sdk: { module: 'terminal', name: 'signal', guide: 'Signal the foreground process group. Close the session to terminate the shell.' },
     description: 'Send an allowed signal to the current foreground process group of a persistent terminal.',
     parameters: {
       sessionId: { type: 'string', required: true, description: 'Terminal session id.' },

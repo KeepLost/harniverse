@@ -12,6 +12,15 @@ async function setup(config: Config = {}) {
 }
 
 describe('restricted programs', () => {
+  it('keeps bootstrap references separate from ordinary output and unavailable to program text', async () => {
+    const { run } = await setup()
+    const refs: string[] = []
+    const bootstrap = 'globalThis.show = (() => { const emit = __reference; return () => emit("read") })()'
+    const result = await run('show(); inspect("write"); return typeof __reference', {}, { restricted: { bootstrap, onReference: name => refs.push(name) } })
+    expect(result).toEqual({ output: [{ type: 'text', text: 'write\n' }], value: 'undefined' })
+    expect(refs).toEqual(['read'])
+    expect((await run('show()', {}, { restricted: { bootstrap, onReference: () => { throw new Error('ref failure') } } })).error?.message).toBe('ref failure')
+  })
   it('runs erasable TypeScript with computation and inspect alone, independently of the general evaluator', async () => {
     const { run, runtime } = await setup({ executionMode: 'vm-script', scriptPersistence: true })
     expect(runtime.supportsRestricted).toBe(true)

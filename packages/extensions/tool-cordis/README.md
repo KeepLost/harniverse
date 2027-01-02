@@ -6,6 +6,8 @@ The self-referential Cordis toolset: seven model-facing tools over the live runt
 
 ## What it does
 
+In a session with a tool plan, running a package with Host code requires one explicit approval per call. Mixed packages also follow Client authorization. Disabling self inspection suppresses plugin references.
+
 Two paired verbs, plus three read-only inspection tools.
 
 - `cordis_inspect_list` — the directory of Inspect Providers the Host knows and the latest Client synchronized: each entry's platform, purpose, and read-only methods. A following `cordis_inspect_query` names its provider and method from this result.

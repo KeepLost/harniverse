@@ -76,5 +76,7 @@ declare module '@deepseek-ai/dsh-session/types' {
      * records. Sessions composed without tool plan templates record none.
      */
     'tools/plan': ToolPlanEventData
+    /** Log-only snapshot of SDK contracts delivered in successful model requests. */
+    'tools/disclosures': { versions: Record<string, string> }
   }
 }

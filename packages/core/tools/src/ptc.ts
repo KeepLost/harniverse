@@ -21,6 +21,7 @@ import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool, parameterSchemaSpecToJsonSchema } from './schema.ts'
 import type { ParameterSchemaSpec } from './schema.ts'
 import { navigation } from './navigation.ts'
+import type { Disclosures } from './disclosures.ts'
 import { TOOL_ABORTED, TOOL_RUNTIME_SCHEDULER, ToolArgsError, ToolContextUnavailableError } from './index.ts'
 import type { CodeDispatchLog, ToolDefinition, ToolExecution, ToolExecutionFailure, ToolExecutionResult, ToolRuntime, ToolRunContext } from './index.ts'
 import type {} from './types.ts'
@@ -312,6 +313,7 @@ export interface RunCodeBridgeOptions {
    * service is composed, in which case a widening request fails closed.
    */
   peekApproval: () => EscalationApprover<Agent, CallId> | undefined
+  disclosures: (agent: Agent) => Disclosures
   /** The run's overlap cap for parallel-classified sub-calls (the registry passes its validated `maxParallelSubCalls`). */
   maxParallel: number
   /** Runs the contained `tools/code-dispatch-log` waterfall over one settled sub-dispatch (the registry's private invoker). */
@@ -508,6 +510,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
       exec.signal.addEventListener('abort', onOuterAbort, { once: true })
 
       let dispatches = 0
+      const references = new Set<string>()
       // The per-run scheduler uses the registry's staged interface and follows
       // the same concurrency rules as the native loop. It also follows the
       // native loop's SEQUENCING: every ordered stage (the dispatch-start
@@ -653,6 +656,10 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
             | { kind: 'post-result' | 'final-result'; exec: ToolRunContext; result: ToolExecutionResult }
             | undefined
           const settle = (result: ToolExecutionResult): void => {
+            if (restricted && result.isError) {
+              const code = result.error.info?.code
+              if (code === 'DECLARATION_REQUIRED' || code === 'INVALID_ARGS') references.add(name)
+            }
             // The program gets its value NOW: the log-content listener (for
             // example, a spill backend) must never delay the binding or occupy
             // a dispatch slot. The event append is tracked side work; the run's
@@ -815,7 +822,9 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
             program: args.code,
             discardCompletion: true,
             ...(runtime.retainsState && exec.agent !== undefined && !escalated ? { stateOwner: exec.agent } : {}),
-            ...entries !== undefined ? { restricted: { bootstrap: navigation(entries).setup } } : {},
+            ...entries !== undefined ? {
+              restricted: { bootstrap: navigation(entries).setup, onReference: key => references.add(key) },
+            } : {},
             bindings: [{
               global: 'tools',
               functions,
@@ -838,6 +847,12 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
           }
         }
 
+        if (restricted && references.size) {
+          const current = registry.entries(planAgent)
+          const used = result.output.reduce((sum, block) => sum + (block.type === 'text' ? Buffer.byteLength(block.text) : 0), 0)
+          const docs = options.disclosures(planAgent).render(exec.callId, current, navigation(current), references, 48_000 - used)
+          if (docs) result = { ...result, output: [...result.output, { type: 'text', text: docs }] }
+        }
         const logs = result.output.flatMap(block => block.type === 'text' ? [block.text] : [])
         const hasImages = result.output.some(block => block.type === 'image')
         if (result.error) {

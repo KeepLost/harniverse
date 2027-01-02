@@ -61,7 +61,7 @@ export type RestrictedHostMessage =
   | { readonly type: 'settle'; readonly id: number; readonly ok: boolean; readonly value?: unknown; readonly error?: { readonly message: string } }
 
 /** What the guest thread reports: binding calls, inspect output, and the completion. */
-export type RestrictedWorkerMessage = RestrictedCallMessage | RestrictedInspectMessage | RestrictedDoneMessage
+export type RestrictedWorkerMessage = RestrictedCallMessage | RestrictedInspectMessage | RestrictedDoneMessage | { type: 'reference'; key: string }
 
 type SettleMessage = Extract<RestrictedHostMessage, { type: 'settle' }>
 
@@ -156,12 +156,21 @@ export async function run(message: RestrictedRunMessage, QuickJS: QuickJSWASMMod
   define('__emit', (text) => {
     if (isDone()) return undefined
     const chunk = vm.getString(text)
-    emitted += chunk.length
+    emitted += Buffer.byteLength(chunk)
     if (emitted > message.maxOutputBytes) {
       finish({ type: 'done', ok: false, error: { message: `inspect output exceeded ${message.maxOutputBytes} bytes`, name: 'OutputLimitError' } })
       return undefined
     }
     post({ type: 'inspect', text: chunk })
+    return undefined
+  })
+  const references = new Set<string>()
+  define('__reference', (handle) => {
+    const key = vm.getString(handle)
+    if (!references.has(key)) {
+      references.add(key)
+      post({ type: 'reference', key })
+    }
     return undefined
   })
   define('__report', (ok, payload, kind) => {
@@ -209,6 +218,7 @@ export async function run(message: RestrictedRunMessage, QuickJS: QuickJSWASMMod
     && evaluate(PRELUDE)
     && (message.namespaces.length === 0 || evaluate(NAMESPACES(message.namespaces)))
     && (message.bootstrap === undefined || evaluate(message.bootstrap))
+    && evaluate('delete globalThis.__reference')
   if (prepared) {
     try {
       const program = vm.unwrapResult(vm.evalCode(message.program))

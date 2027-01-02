@@ -6,6 +6,8 @@ Resource governor (`ctx.governor`): per-command CPU/memory/disk/network-lite met
 
 ## Metering model
 
+The SDK exposes the session quota operation as `tools.resources.quota` where enabled.
+
 Only spawns carrying a correlation (the bash tool stamps every call with its session and call id; PTY backends stamp their terminal session) are metered — LSP servers, subagent providers, and internal helpers stay unmetered by default. One `/proc` walk per tick buckets processes by the metered leader's process group (shell spawns are detached, so pgid == leader pid) or POSIX session (terminals), then reads `statm`/`smaps_rollup`/`io` for members: CPU (utime+stime deltas), memory (RSS/PSS/swap), disk (kernel `read_bytes`/`write_bytes`, not syscall rchar/wchar). TCP bytes and peer lists attribute through `ss -tinp` pid matching only while a tree member owns socket fds; host totals come from `/proc/net/dev`. Sampling touches only live metered commands (idle sessions cost nothing) at a configurable base cadence (default 5s, tightening to 1s above 70% of a budget). UDP traffic and sub-interval short-lived TCP connections are out of scope.
 
 ## Enforcement tiers

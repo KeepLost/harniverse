@@ -55,6 +55,38 @@ async function mount(runtime: true | false | 'general' = true) {
 }
 
 describe('session-owned tool plans', () => {
+  it('drops stale references and keeps images beside live declaration feedback', async () => {
+    const { ctx, agent, input } = await mount()
+    ctx.tools.initializeToolPlan(agent)
+    const run = () => ctx.tools.execute({ ...input('run_code'), arguments: { code: 'inspect', description: 'test' } })
+    vi.spyOn(ctx.ptcRuntime, 'run').mockImplementationOnce(async (spec) => {
+      spec.restricted?.onReference?.('removed')
+      return { output: [] }
+    }).mockImplementationOnce(async (spec) => {
+      spec.restricted?.onReference?.('read')
+      return { output: [{ type: 'image', attachment: { attachmentId: 'sha256:fixture' as never, mediaType: 'image/png', bytes: 4, width: 1, height: 1 } }] }
+    })
+    expect((await run()).content[0]).toHaveProperty('text', '(run_code completed with no output)')
+    const result = await run()
+    expect(result.content[0]?.type).toBe('image')
+    expect(result.content[1]).toHaveProperty('text', expect.stringContaining('tools.files.read('))
+  })
+  it('blocks a guessed SDK call before policy and supplies a declaration even if caught', async () => {
+    const { ctx, agent, input, execute } = await mount()
+    ctx.tools.initializeToolPlan(agent)
+    const policy: string[] = []
+    agent.session.append('turn/start', { turn: 1 })
+    ctx.on('tools/pre-execute', (exec, next) => { policy.push(exec.name); return next() })
+    vi.spyOn(ctx.ptcRuntime, 'run').mockImplementation(async (spec) => {
+      await expect(spec.bindings[0]!.functions.read!({}, new AbortController().signal)).rejects.toThrow(/did not run/)
+      return { output: [] }
+    })
+    const result = await ctx.tools.execute({ ...input('run_code'), arguments: { code: 'try read', description: 'test' } })
+    expect(result.content[0]).toHaveProperty('text', expect.stringContaining('tools.files.read('))
+    expect(policy).toEqual(['run_code'])
+    expect(execute).not.toHaveBeenCalled()
+  })
+
   it('rejects nested transport calls and gives the full SDK path for mistaken direct calls', async () => {
     const { ctx, agent, input, draft } = await mount()
     const nested: ToolExecutionResult[] = []

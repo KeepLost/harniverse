@@ -616,6 +616,8 @@ interface NavigationEntry {
 ```ts type-equiv
 /** Provider-declared SDK metadata: where a tool lives, what it is for, and what it leads to. */
 interface ToolNavigation {
+  /** Change this for behavioral changes such as defaults absent from the schema. */
+  readonly revision?: string
   /** Member key within the module. Defaults to the registered tool name. */
   readonly name?: string
   /** Short SDK-specific descriptions for existing input fields; types and requiredness stay canonical. */
@@ -936,7 +938,7 @@ async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>
 
 Types: [Agent](core.md) · [ScopeKey](scope.md)
 
-Source: [`packages/core/tools/src/index.ts:917`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:919`](../../packages/core/tools/src/index.ts)
 
 <a id="mcpmanagement-events"></a>
 
@@ -986,7 +988,7 @@ A tool was registered or unregistered, or a scoped restriction changed (the avai
 'tools/change'(): void
 ```
 
-Source: [`packages/core/tools/src/index.ts:210`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:212`](../../packages/core/tools/src/index.ts)
 
 <a id="toolscode-dispatch-log--waterfall"></a>
 
@@ -1013,7 +1015,7 @@ Allow a listener to replace content in the DURABLE LOG COPY of one `run_code` su
 
 Types: [ContentBlock](llm-streaming.md) · [Scoped](scope.md)
 
-Source: [`packages/core/tools/src/index.ts:180`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:182`](../../packages/core/tools/src/index.ts)
 
 <a id="toolsexecute--waterfall"></a>
 
@@ -1037,7 +1039,7 @@ Around-dispatch waterfall for timeout, retry, or metrics. `next()` returns a nor
 
 Types: [Scoped](scope.md)
 
-Source: [`packages/core/tools/src/index.ts:154`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:156`](../../packages/core/tools/src/index.ts)
 
 <a id="toolsfinalize-result--waterfall"></a>
 
@@ -1061,7 +1063,7 @@ Transform a complete normalized result after definition-owned `finalizeContent` 
 
 Types: [Scoped](scope.md)
 
-Source: [`packages/core/tools/src/index.ts:191`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:193`](../../packages/core/tools/src/index.ts)
 
 <a id="toolspost-execute--waterfall"></a>
 
@@ -1086,7 +1088,7 @@ Accept, replace, enrich, or block a normalized dispatch result. `next()` accepts
 
 Types: [Scoped](scope.md)
 
-Source: [`packages/core/tools/src/index.ts:166`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:168`](../../packages/core/tools/src/index.ts)
 
 <a id="toolspre-execute--waterfall"></a>
 
@@ -1109,7 +1111,7 @@ Allow, deny, or ask before dispatch. `next()` delegates to allow; missing approv
 
 Types: [Scoped](scope.md)
 
-Source: [`packages/core/tools/src/index.ts:143`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:145`](../../packages/core/tools/src/index.ts)
 
 <a id="toolsresult--emit"></a>
 
@@ -1130,5 +1132,5 @@ Observe the frozen, lossless-JSON final outcome. Listener failures are contained
 
 Types: [Scoped](scope.md)
 
-Source: [`packages/core/tools/src/index.ts:199`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:201`](../../packages/core/tools/src/index.ts)
 <!-- END GENERATED cordis-surface -->

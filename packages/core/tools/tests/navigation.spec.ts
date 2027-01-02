@@ -1,7 +1,7 @@
 import { createContext, runInContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { navigation, type ToolNavigation } from '@deepseek-ai/dsh-tools/src/navigation.ts'
+import { contractVersion, navigation, type ToolNavigation } from '@deepseek-ai/dsh-tools/src/navigation.ts'
 
 type Entry = Parameters<typeof navigation>[0][number]
 
@@ -39,6 +39,16 @@ function sandbox(entries: Entry[], result: (name: string, args: unknown) => unkn
 }
 
 describe('authorized SDK projection', () => {
+  it('versions effective inputs and outputs independently of prose, ordering and registration lifetime', () => {
+    const fields = { type: 'object', properties: { description: { type: 'string' }, b: { enum: ['a', 'b'] } }, required: ['description', 'b'] }
+    const version = (extra: Partial<ToolDefinition> = {}) => contractVersion(entry('files', 'read', {}, { parameters: fields, ...extra }))
+    expect(version()).toBe(version({ parameters: { ...fields, description: 'help', required: ['b', 'description'], properties: { b: { enum: ['b', 'a'] }, description: { type: 'string', description: 'new' } } } }))
+    for (const change of [{ operationId: 'alt' }, { providerId: 'alt' }, { sdk: { name: 'get' } }, { sdk: { revision: 'new default' } },
+      { parameters: { ...fields, properties: { ...fields.properties, optional: { type: 'boolean' } } } },
+      { parameters: { ...fields, properties: { b: fields.properties.b } } }, { parameters: { ...fields, required: ['b'] } },
+      { parameters: { allOf: [{ const: { description: 'data' } }] } },
+      { output: { schema: { type: 'boolean' as const }, render: () => [] } }]) expect(version(change)).not.toBe(version())
+  })
   it('binds aliases by registration across modules and resolves related tools to their SDK paths', async () => {
     const define = entry('subagents.profiles', 'subagent_profile_define', { name: 'define' })
     const launch = { ...entry('subagents', 'subagent', { name: 'launch', relations: [{ to: 'subagent_profile_define' }] }), resident: true }
@@ -61,8 +71,9 @@ describe('authorized SDK projection', () => {
     // A member a program reaches shows its guide beside the declaration, never the description.
     expect(sdk.system).toContain('` — READ GUIDE')
     expect(sdk.system).not.toContain('About read')
-    expect(sdk.system).toBe(navigation([local]).system)
-    expect(sdk.system).toContain('## Tool directory\nWhen a module matches the task, inspect it for available functions and their input and output types.\n- tools.files — Workspace files')
+    expect(sdk.system).toContain('- tools.files — Workspace files\n  Index: lazy, read')
+    expect(sdk.system.indexOf('## Tool directory')).toBeLessThan(sdk.system.indexOf('tools.files.read('))
+    expect(sdk.system).not.toContain('tools.remote')
     expect(sdk.context).not.toContain('tools.files')
     expect(navigation([local]).context).toBe('')
     expect(navigation([{ ...remote, resident: false }]).context).not.toContain('About wire')
@@ -71,7 +82,7 @@ describe('authorized SDK projection', () => {
     expect(mixed.context).toContain('About wire')
     expect(sdk.context).toContain('mcp:demo')
     expect(sdk.context).toContain('About wire')
-    expect(sdk.system + sdk.context).not.toContain('lazy')
+    expect(sdk.system + sdk.context).not.toContain('lazy(')
     expect(navigation(entries.toReversed())).toEqual(navigation(entries))
     expect(sdk.inspect('tools')).toContain('tools.files')
     expect(sdk.inspect('tools.files')).toContain('tools.files.lazy(')

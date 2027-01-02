@@ -1,8 +1,7 @@
 # The `future` agent preset: the standard composition, with tools reached
 # through the `tools` SDK and a session-owned tool plan.
 #
-# Every row of `standard` mounts unchanged through `extends`; this file adds
-# one row. `tool-presentation` in `future` mode declares the tool plan
+# `tool-presentation` in `future` mode declares the tool plan
 # templates, installs the `tools` navigation projection, and offers the plan as
 # a creation choice. Which tools a session may call is decided by its own
 # copied selection (a `tools/plan` session event), never by this file, so
@@ -11,3 +10,29 @@
   name: '@deepseek-ai/dsh-agent-tool-presentation'
   config:
     mode: future
+
+- id: tool-str-replace-editor
+  name: '@deepseek-ai/dsh-tool-str-replace-editor'
+
+- id: model-terminals
+  name: cordis:group
+  group: true
+  disabled: !!js "process.platform === 'win32'"
+  isolate:
+    terminals: true
+  config:
+    - id: pty
+      name: '@deepseek-ai/dsh-terminal'
+    - id: terminal-bash
+      name: '@deepseek-ai/dsh-terminal-bash'
+    - id: tool-terminal
+      name: '@deepseek-ai/dsh-tool-terminal'
+
+- id: tool-cordis
+  name: '@deepseek-ai/dsh-tool-cordis'
+
+- id: skill-filesystem
+  name: '@deepseek-ai/dsh-skill-filesystem'
+  config:
+    customSkillDirs:
+      - !!js "process.getBuiltinModule('node:url').fileURLToPath(new URL('../cordis/skills/', baseUrl))"

@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-31-session-tool-plans-and-restricted-ptc.md
-2026-12-31-session-tool-plans-and-restricted-ptc.md: c96183d4fb4250b96943d6171acf5d4c8ad3d843
-2026-12-31-session-tool-plans-and-restricted-ptc.zh.md: 6194de9a46426197078cbf7a2aea680cfb5e5e47
+2026-12-31-session-tool-plans-and-restricted-ptc.md: a2b72839b1f612737daebd7e19f0d031cd44c79d
+2026-12-31-session-tool-plans-and-restricted-ptc.zh.md: 85ecfb8376bc5ed9dad7869e5a339f3f310543f2

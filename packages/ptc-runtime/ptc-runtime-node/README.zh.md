@@ -9,6 +9,8 @@ kind: "package-reference"
 
 ## 概述
 
+工作线程按 UTF-8 字节计量输出，通过 `onReference` 单独报告每个引导脚本引用一次。
+
 执行模型编写的 TypeScript，并提供宿主异步函数。默认的 `per-call` 模式在全新 Node 进程中运行异步函数体；`vm-script` 支持顶层 await，并可通过 `scriptPersistence` 为每个 Agent 保留 context。显式启用的 `persistent-in-memory` 为每个 Agent 保留 REPL。所有模式都应用所选文件沙箱策略，返回有序输出片段、无损 JSON 或结构化失败。程序通过顶层 `inspect(...values)` 选择可见的文本与图像。执行时限、输出上限和 V8 堆上限约束运行。未确认的停止请求与单次执行完成后清理受管进程范围；约束不可用时执行失败。
 
 ## 目录

@@ -34,6 +34,8 @@ import type { ToolSdkSchema } from './ts-types.ts'
 import { readPlanSelection, resolveMembers, templateMembers } from './plan.ts'
 import type { ToolPlanDraft, ToolPlanEventData, ToolPlanMember, ToolPlanMemberView, ToolPlanSelection, ToolPlanTemplate, ToolPlanView } from './plan.ts'
 import { accessPath, navigation } from './navigation.ts'
+import { Disclosures, observeDeclarations } from './disclosures.ts'
+import { ToolArgsError } from './schema.ts'
 import type { NavigationEntry, ToolNavigation } from './navigation.ts'
 
 /**
@@ -915,6 +917,7 @@ function resolveMaxParallelSubCalls(value: number | undefined): number {
  * one visibility resolver feeds presentation, lookup, and dispatch.
  */
 export class ToolRuntime extends Service {
+  private readonly declarations: ReturnType<typeof observeDeclarations>
   static inject = ['systemPrompt']
 
   static Config: z<Config> = z.object({
@@ -968,6 +971,7 @@ export class ToolRuntime extends Service {
 
   constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'tools')
+    this.declarations = observeDeclarations(ctx)
     // The schema already defaulted an omitted mode; the ?? narrows the
     // optional-input type for direct (non-Loader) construction in tests.
     this.defaultMode = config.mode ?? 'native'
@@ -1068,6 +1072,7 @@ export class ToolRuntime extends Service {
    */
   private requireCodeTransport(): ToolDefinition {
     this.codeTransport ??= createRunCodeTool(this, {
+      disclosures: agent => this.disclosures(agent),
       requireRuntime: () => this.requirePtcRuntime(this.defaultMode),
       // The form-aware description/parameters getters read the runtime
       // without demanding one, so a native-default process can still project
@@ -1175,7 +1180,9 @@ export class ToolRuntime extends Service {
         // A plan that enables nothing offers no entry either: no usage rule
         // for an SDK the model cannot reach.
         const entries = this.entries(agent)
-        return entries.length === 0 ? '' : navigation(entries)[part]
+        const direct = this.wireSchemas(agent).schemas.map(tool => tool.name).filter(name => name !== RUN_CODE_NAME)
+        if (!entries.length && !direct.length) return ''
+        return this.disclosures(agent).project(part, entries, navigation(entries, direct))
       }
       yield ctx.systemPrompt.section({ name: 'tools:sdk', order: SDK_SECTION_ORDER, interpolate: false, text: context => projection(context.scope, 'system') })
       yield ctx.systemPrompt.context({
@@ -1402,6 +1409,16 @@ export class ToolRuntime extends Service {
     /* v8 ignore next -- the selection was just committed */
     if (committed === undefined) throw new Error('tool registry scheduler invariant violated: selection without a view')
     return committed
+  }
+
+  private disclosures(agent: Agent): Disclosures {
+    const session = agent.session
+    let state = this.declarations.get(session)
+    if (!state) {
+      state = new Disclosures(session)
+      this.declarations.set(session, state)
+    }
+    return state
   }
 
   private templateOf(plans: readonly ToolPlanTemplate[], template: string | undefined): ToolPlanTemplate {
@@ -2081,6 +2098,17 @@ export class ToolRuntime extends Service {
               : `only \`${RUN_CODE_NAME}\` is callable directly — call \`${name}\` from inside a \`${RUN_CODE_NAME}\` program instead`)
             : new ToolNotFoundError(name)),
         }
+      }
+      if (nested && agent && view.selection && admitted && !signal.aborted) {
+        const module = admitted.sdk?.module ?? ''
+        const confined = this.ctx.get('ptcRuntime')?.sandboxMode !== undefined
+        if (!this.disclosures(agent).knows({ definition: admitted, module, confined, resident: false })) {
+          const path = accessPath(module, admitted.sdk?.name ?? name)
+          return { kind: 'final-result', exec: execution, result: toolErrorResult(new HarnessError(
+            `Read the current declaration for ${path} before calling. This call did not run.`, 'DECLARATION_REQUIRED')) }
+        }
+        const errors = validateJsonSchemaValue(projectBindingSchema(admitted, confined).parameters, detached, '')
+        if (errors.length) return { kind: 'final-result', exec: execution, result: toolErrorResult(new ToolArgsError([...errors, 'This call did not run.'])) }
       }
       return { kind: 'ready', exec: execution }
     } catch (error: unknown) {

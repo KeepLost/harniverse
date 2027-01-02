@@ -105,6 +105,14 @@ export class RestrictedEngine {
     }
     /* v8 ignore stop */
     const onMessage = (message: RestrictedWorkerMessage): void => {
+      if (message.type === 'reference') {
+        try {
+          spec.restricted?.onReference?.(message.key)
+        } catch (error) {
+          stop({ kind: 'exception', message: messageOf(error) })
+        }
+        return
+      }
       if (message.type === 'inspect') {
         run.text += message.text
         return

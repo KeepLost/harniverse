@@ -4974,7 +4974,7 @@ export interface Config {
 export type ToolPresentationMode = 'native' | 'code' | 'both'
 ```
 
-Source: [`packages/core/tools/src/index.ts:743`](../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:745`](../packages/core/tools/src/index.ts)
 
 <a id="deepseek-aidsh-typert-loader"></a>
 

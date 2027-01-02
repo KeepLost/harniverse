@@ -8,6 +8,8 @@ Six model-facing tools over `ctx.terminals`: `terminal_open`, `terminal_send`, `
 
 ## Config
 
+Under a tool plan `tools.terminal.send` and `tools.terminal.signal` address only the initiating agent’s sessions.
+
 | key | default | meaning |
 |---|---:|---|
 | `enableRunInBackground` | `true` | expose and accept `run_in_background`; false omits the schema field and rejects a forced undeclared argument |

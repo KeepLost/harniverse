@@ -35,6 +35,8 @@ export type PtcJsonValue = null | boolean | number | string | PtcJsonValue[] | {
 export interface PtcRestrictedRun {
   /** Trusted JavaScript run once in the guest before the program; it may install globals over the declared bindings. */
   bootstrap?: string
+  /** Receive opaque references emitted by the trusted bootstrap through its private `__reference` hook. */
+  onReference?: (key: string) => void
 }
 
 /**

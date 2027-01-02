@@ -2,15 +2,17 @@
 
 English | [中文](future.zh.md)
 
-Future mode is the Standard-mode agent with its tools reached through a small SDK instead of a flat tool list. The model writes TypeScript programs and calls tools as `await tools.files.read({ file_path })`, `await tools.shell.bash({ command, description })`, or `await tools.jobs.output({ job_id })`; `inspect(tools)` lists what the session may use and `inspect(tools.files)` shows one module's members. Every session owns a tool plan: the set of tools it may reach, and how. You pick a plan when the session starts, and nothing else about the session changes — same preset rows, same permission policy, same skills.
+Future mode extends Standard mode. The model combines operations in TypeScript through the `tools` SDK inside `run_code`. `inspect(tools)` lists available modules; `inspect(tools.files)` shows the file declarations. Each session owns its tool plan, which determines available members and entry points.
 
 ## What a plan decides
 
 A plan names every tool the session may use and how it is reached:
 
 - **resident** — declared up front in the model's context, called through the SDK.
-- **demand** — the directory introduces the module. Use `inspect` for function declarations or call a known path in a program.
+- **demand** — the directory lists method names. Read full declarations with `inspect` before first use. A missing or changed declaration blocks that call before approval and returns the declaration. The model can retry in the next step.
 - **disabled** — not reachable at all; a call naming it fails and never asks for approval.
+
+The session remembers declarations across compaction and resume until their contracts change. Development also offers quota, interactive terminals and Cordis where available. Each dynamic plugin activation with Host code needs approval. Browser authorization is separate.
 
 A tool the model reaches through a program is presented by its declaration and a short guide written for program callers: what it returns and the mistakes to avoid. The usage guidance a tool ships for direct calls ("use the read tool") reaches the request only for a tool marked **Native**.
 

@@ -6,6 +6,8 @@
 
 ## 计量模型
 
+启用会话配额操作后，SDK 入口为 `tools.resources.quota`。
+
 只有携带 correlation 的 spawn 会被计量（bash 工具为每次调用打上会话与调用 id；PTY 后端为其终端会话打标）——LSP 服务器、subagent provider 与内部辅助进程默认豁免。每个采样 tick 一次 `/proc` 遍历，按被计量 leader 的进程组（shell spawn 是 detached 的，pgid == leader pid）或 POSIX 会话（终端）分桶，再为成员读取 `statm`/`smaps_rollup`/`io`：CPU（utime+stime 差分）、内存（RSS/PSS/swap）、磁盘（内核 `read_bytes`/`write_bytes`，而非系统调用级 rchar/wchar）。TCP 字节与对端清单仅在树内成员持有 socket fd 时经 `ss -tinp` 的 pid 匹配归因；宿主总量来自 `/proc/net/dev`。采样只触及活着的被计量命令（空闲会话零成本），节奏可配（基线默认 5s，超过预算 70% 时收紧到 1s）。UDP 流量与子间隔短命 TCP 连接不在范围内。
 
 ## 执法档位

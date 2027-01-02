@@ -9,6 +9,8 @@ English | [中文](README.zh.md)
 
 ## Summary
 
+A restricted bootstrap may capture `__reference` to send opaque keys to `onReference`. The runtime removes the hook before evaluating the program.
+
 Use `dsh-ptc-runtime` to execute model programs against host-provided asynchronous functions. Requests return lossless JSON, ordered output fragments, or structured failures; rejected promises indicate caller misuse. Binding resolutions may also carry host-issued `PtcImage` values and `PtcInspectableValue` text, and a request may discard its completion instead of validating it. Providers isolate distinct state owners and declare whether source is an async function body, REPL statements, or a script. `retainsState` reports whether a provider retains memory for an explicit owner until release; it never restores that memory from a Session. Language and isolation descriptors identify syntax and execution substrate, not security guarantees.
 
 ## Table of Contents

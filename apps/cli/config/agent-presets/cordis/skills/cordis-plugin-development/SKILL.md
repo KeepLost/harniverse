@@ -9,6 +9,8 @@ First determine whether a capability belongs on Host or Client, then query the r
 
 ## Standard workflow
 
+In a tool plan use `tools.cordis.inspect.list`, `tools.cordis.inspect.query`, `tools.cordis.inspect.self` and `tools.cordis.define`, `tools.cordis.run`, `tools.cordis.stop`, `tools.cordis.undefine` for the registration names below. Inspect their full declarations before calling. Host code requires explicit execution approval, including in mixed packages. Newly registered tools need explicit enablement in the session plan.
+
 1. Call `cordis_inspect_list` to obtain the Providers, methods, and schemas currently registered on Host and Client.
 2. Select the smallest set of `cordis_inspect_query` calls needed to read the exact Services, Events, Builtins, Slots, Theme tokens, or Tools that the implementation will use.
 3. For a new Plugin, design its first Package. To modify an existing Plugin, first use `cordis_inspect_self(pluginId, packageId)` to read the base source and diagnostics.
