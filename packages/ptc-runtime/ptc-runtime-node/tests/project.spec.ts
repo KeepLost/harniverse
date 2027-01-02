@@ -1,8 +1,8 @@
 import { Context } from '@deepseek-ai/cordis'
 import { expect, it } from 'vitest'
-import type { PtcProject, PtcRestrictedRun } from '@deepseek-ai/dsh-ptc-runtime'
+import { INSPECT_SIGNATURES, type PtcProject, type PtcRestrictedRun } from '@deepseek-ai/dsh-ptc-runtime'
 import { mountRuntime } from './setup.ts'
-import { compileProject, diagnosticLocation } from '../src/project.ts'
+import { compileProject as compile, diagnosticLocation } from '../src/project.ts'
 
 const tools = { global: 'tools', declaration: 'declare const tools: { load(args: { name: string }): Promise<{ content: string }> }' }
 
@@ -28,6 +28,8 @@ it('displays only standalone inspect calls and chains, including aliases across 
 }, 30_000)
 
 it('resolves compiler imports and maps emitted positions without workspace or package fallback', () => {
+  const compileProject = (source: string, project: PtcProject, declarations: string[]) =>
+    compile(source, project, declarations, INSPECT_SIGNATURES)
   const module = { format: 'module' } as const
   const body = { format: 'function-body' } as const
   const source = 'import { f } from \'./lib/f.js\'; export default f(42)'

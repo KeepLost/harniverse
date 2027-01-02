@@ -10,6 +10,7 @@
 
 import { stripTypeScriptTypes } from 'node:module'
 import { Worker } from 'node:worker_threads'
+import { INSPECT_DESCRIPTION, INSPECT_SIGNATURES } from '@deepseek-ai/dsh-ptc-runtime'
 import type { PtcBindingFunction, PtcBindingNamespace, PtcJsonValue, PtcOutput, PtcRestrictedRun, PtcRunFailure, PtcRunResult, PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
 import type { RestrictedHostMessage, RestrictedWorkerMessage } from './restricted-worker.ts'
 
@@ -178,6 +179,7 @@ export class RestrictedEngine {
     worker.once('exit', onExit)
     worker.postMessage({
       type: 'run',
+      inspector: { description: INSPECT_DESCRIPTION, signatures: INSPECT_SIGNATURES },
       program,
       project,
       roots: initializers,

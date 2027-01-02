@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs'
 import { createRequire, SourceMap, type SourceMapPayload } from 'node:module'
 import { dirname, join, posix } from 'node:path'
 import type { PtcProject } from '@deepseek-ai/dsh-ptc-runtime'
-import { INSPECT_SIGNATURES } from '@deepseek-ai/dsh-ptc-runtime'
 import type ts from 'typescript'
 
 /** Emitted modules and their original locations, owned by one guest. */
@@ -15,7 +14,7 @@ export interface CompiledProject {
 
 const main = '/src/main.ts'
 
-const runtimeTypes = `
+const runtimeTypes = (signatures: readonly string[]): string => `
 declare class ToolCallError extends Error { readonly toolName: string }
 declare const inspectionType: unique symbol;
 interface Inspectable<D> { readonly [inspectionType]: D }
@@ -34,7 +33,7 @@ type SdkModule<T> = Inspectable<ModuleDeclaration> & {
   [K in keyof T]: T[K] extends (...args: never[]) => unknown ? T[K] & Inspectable<FunctionDeclaration> : T[K]
 };
 interface Inspector extends Inspectable<FunctionDeclaration<PublicMember & {kind:'function'; schema:{kind:'typescript'; signatures:string[]}}>> {
-  ${INSPECT_SIGNATURES.map(signature => signature.slice('inspect'.length)).join(';\n')}
+  ${signatures.map(signature => signature.slice('inspect'.length)).join(';\n')}
 }
 declare const inspect: Inspector;`
 
@@ -55,9 +54,12 @@ export function diagnosticLocation(diagnostic: ts.Diagnostic, position: (path: s
  * @param program - Source of main.ts.
  * @param project - Entry format and explicitly provided dependencies.
  * @param declarations - Trusted ambient types of this run's binding roots.
+ * @param signatures - The built-in overloads advertised by the host.
  * @returns Only JavaScript and location lookups; diagnostics throw before evaluation.
  */
-export function compileProject(program: string, project: PtcProject, declarations: readonly string[]): CompiledProject {
+export function compileProject(
+  program: string, project: PtcProject, declarations: readonly string[], signatures: readonly string[],
+): CompiledProject {
   const compiler = createRequire(import.meta.url)('typescript') as typeof ts
   const body = project.format === 'function-body'
   const options: ts.CompilerOptions = {
@@ -68,7 +70,7 @@ export function compileProject(program: string, project: PtcProject, declaration
   const library = dirname(compiler.getDefaultLibFilePath(options))
   const files = new Map<string, string>([
     [main, body ? `export default (async () => {\n${program}\n})()` : program],
-    ['/runtime.d.ts', runtimeTypes],
+    ['/runtime.d.ts', runtimeTypes(signatures)],
   ])
   declarations.forEach((text, i) => files.set(`/root${i}.d.ts`, text))
   for (const [name, source] of Object.entries(project.files ?? {})) {

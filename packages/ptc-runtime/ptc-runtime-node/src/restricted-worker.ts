@@ -15,7 +15,6 @@ import { parentPort } from 'node:worker_threads'
 import { randomUUID } from 'node:crypto'
 import { parse, type AnyNode } from 'acorn'
 import { simple } from 'acorn-walk'
-import { INSPECT_DESCRIPTION, INSPECT_SIGNATURES } from '@deepseek-ai/dsh-ptc-runtime'
 import { getQuickJS } from 'quickjs-emscripten'
 import type { QuickJSHandle, QuickJSWASMModule } from 'quickjs-emscripten'
 import type { PtcProject } from '@deepseek-ai/dsh-ptc-runtime'
@@ -24,6 +23,8 @@ import { compileProject, type CompiledProject } from './project.ts'
 /** What the host thread asks one run to evaluate. */
 export interface RestrictedRunMessage {
   readonly type: 'run'
+  /** Source workers run before sibling packages have built exports. */
+  readonly inspector: { readonly description: string; readonly signatures: readonly string[] }
   /** Raw TypeScript for projects, wrapped stripped JavaScript for fast bodies. */
   readonly program: string
   readonly project: PtcProject | undefined
@@ -141,7 +142,7 @@ function displayStatements(source: string, helper: string, module: boolean): str
 }
 
 /** Capture identities and the presentation hook before executing any project source. */
-const environment = (roots: RestrictedRunMessage['roots'], helper: string): string => `const ${helper} = (() => {
+const environment = ({ roots, inspector }: RestrictedRunMessage, helper: string): string => `const ${helper} = (() => {
   const print = inspect, reference = __reference;
   const declarations = new WeakMap(), descriptions = new WeakMap();
   const lookup = declarations.get.bind(declarations), describe = descriptions.get.bind(descriptions);
@@ -167,7 +168,7 @@ const environment = (roots: RestrictedRunMessage['roots'], helper: string): stri
       if (info) info.show(); else print(typeof value === 'function' ? '[Function]' : value);
     }
   };
-  const builtin = ${JSON.stringify({ kind: 'function', path: 'inspect', description: INSPECT_DESCRIPTION, schema: { kind: 'typescript', signatures: INSPECT_SIGNATURES } })};
+  const builtin = ${JSON.stringify({ kind: 'function', path: 'inspect', description: inspector.description, schema: { kind: 'typescript', signatures: inspector.signatures } })};
   register('', false)(view, () => builtin.schema.signatures.join('\\n') + '\\n' + builtin.description, undefined, builtin);
   globalThis.inspect = view;
   return (fn, chain) => fn === view ? show : chain ? () => {} : fn;
@@ -198,7 +199,7 @@ export async function run(message: RestrictedRunMessage, QuickJS: QuickJSWASMMod
   let body = message.program
   if (message.project) {
     try {
-      project = compileProject(message.program, message.project, message.roots.map(root => root.declaration))
+      project = compileProject(message.program, message.project, message.roots.map(root => root.declaration), message.inspector.signatures)
     } catch (error) {
       post({ type: 'done', ok: false, error: { message: messageOf(error) } })
       return
@@ -329,9 +330,9 @@ export async function run(message: RestrictedRunMessage, QuickJS: QuickJSWASMMod
   const prepared = evaluate(ERROR_CLASS(message.errorClass))
     && evaluate(PRELUDE)
     && (message.namespaces.length === 0 || evaluate(NAMESPACES(message.namespaces)))
-    && (message.roots.length === 0 || evaluate(environment(message.roots, helper)))
+    && (message.roots.length === 0 || evaluate(environment(message, helper)))
     && (message.bootstrap === undefined || evaluate(message.bootstrap))
-    && (message.roots.length > 0 || evaluate(environment(message.roots, helper)))
+    && (message.roots.length > 0 || evaluate(environment(message, helper)))
     && evaluate('delete globalThis.__reference')
   if (prepared) {
     try {
