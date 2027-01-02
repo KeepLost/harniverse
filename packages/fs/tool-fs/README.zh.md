@@ -99,7 +99,7 @@ Use the edit tool for targeted changes to existing text files. It replaces liter
 
 #### KV Cache 影响
 
-只要插件作用域和指导文本不变，前缀就保持稳定。工具限制不会移除该段，但插件启用或 dispose（资源释放）可能从该段开始使复用失效。
+可见指引和插件作用域不变时，前缀保持稳定。当三者均可见时，`apply_patch` 的直调指引位于 `glob` 与 `grep` 之间，顺序不受插件加载先后影响。
 
 ### 工具 schema
 
@@ -146,8 +146,6 @@ Use the edit tool for targeted changes to existing text files. It replaces liter
 ### 写入与编辑结果
 
 #### 模型看到的内容
-
-当三者均可见时，`apply_patch` 的直调指引位于 `glob` 与 `grep` 之间，顺序不受插件加载先后影响。
 
 写入精确返回五行包络：`<path><displayPath></path>`、`<type>file</type>`、`<content>`、`Created file` 或 `Updated file`，以及 `</content>`。编辑精确返回 `The file <displayPath> has been updated successfully.`；对于 `replace_all`，精确返回 `The file <displayPath> has been updated. All occurrences were successfully replaced.`。完整写入或替换文本仍保留在 assistant 工具调用参数中。
 
