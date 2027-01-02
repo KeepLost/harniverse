@@ -16,12 +16,14 @@ import {
   createMessage,
   createToolResultMessage,
   createUserMessage,
+  type UserMessage,
 } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import { createScope } from '@deepseek-ai/dsh-scope'
 import * as toolCompaction from '@deepseek-ai/dsh-tool-compaction'
 
 const RESULT: CompactionResult = {
@@ -85,7 +87,7 @@ describe('context_compact', () => {
 
     expect(test.ctx.tools.schemas({ session: test.agent.session })).toContainEqual({
       name: 'context_compact',
-      description: 'Compact older conversation history while retaining recent context, replacing the compacted messages with a summary. Use after detailed prior context is no longer needed. Without from and to, policy keeps a recent tail and compacts everything before it; pass outline: true first to choose a span yourself.',
+      description: 'Compact older conversation history into a summary when the details are no longer needed. Call this tool directly, outside any program. Omit from and to to retain a recent tail automatically, or request an outline before choosing a span.',
       parameters: {
         type: 'object',
         properties: {
@@ -709,5 +711,60 @@ describe('context_compact on a windowed session', () => {
     expect(toolCompaction.resolveSpan(windowed, 1, 99)).toMatchObject({ start: 1, end: 7, startPosition: 1, endPosition: 3, snapped: 0 })
     // The closed-turn boundary and the three stored surface nodes are the only facts that live before the window.
     expect([...new Set(reads)].sort((a, b) => a - b)).toEqual([1, 4, 7, 8])
+  })
+})
+
+describe('context_compact from inside a program', () => {
+  async function planned() {
+    const test = await setup()
+    const inject = vi.fn<(message: UserMessage) => void>()
+    const agent = { ...test.agent, id: SessionId('tool-compaction'), inject } as unknown as Agent
+    await test.ctx.plugin(Object.assign((inner: Context) => {
+      const scope = createScope(inner, agent)
+      scope.ctx.tools.presentPlans([{ id: 'chat', native: ['composite', 'context_compact'], requiresRuntime: false }])
+    }, { inject: ['tools'] }))
+    test.ctx.tools.initializeToolPlan(agent)
+    const inner: { text: string }[] = []
+    test.ctx.tools.register(defineTool({
+      name: 'composite',
+      description: 'Runs context_compact as a sub-call.',
+      parameters: { reason: { type: 'string' }, from: { type: 'number' }, to: { type: 'number' } },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      async execute(args: { reason?: string; from?: number; to?: number }, exec) {
+        const result = await test.ctx.tools.execute({
+          signal: exec.signal, callId: CallId('nested'), name: 'context_compact',
+          arguments: { reason: args.reason ?? 'phase complete', ...args.from === undefined ? {} : { from: args.from }, ...args.to === undefined ? {} : { to: args.to } },
+          agent, parent: exec.token,
+        })
+        const first = result.content[0]
+        const value = result.value
+        inner.push({ text: result.isError ? `error: ${first?.type === 'text' ? first.text : ''}` : typeof value === 'string' ? value : JSON.stringify(value) })
+        return 'done'
+      },
+    }))
+    const boundary = () => test.ctx.waterfall(
+      'agent/request',
+      { agent, turn: 1, step: 1, signal: new AbortController().signal },
+      () => Promise.resolve({ provider: 'p', model: 'm' } as never),
+    )
+    return { ...test, agent, inner, boundary, inject }
+  }
+
+  it('refuses live nested calls before execution and cannot defer a rewrite to the next request', async () => {
+    const { ctx, agent, inner, boundary, compact, inject } = await planned()
+    for (const callId of ['a', 'b']) {
+      await ctx.tools.execute({ signal: new AbortController().signal, callId: CallId(callId), name: 'composite', arguments: {}, agent })
+    }
+    expect(inner.map(entry => entry.text)).toEqual([expect.stringContaining('unknown tool'), expect.stringContaining('unknown tool')])
+    await boundary()
+    expect(compact.compactIfNeeded).not.toHaveBeenCalled()
+    expect(inject).not.toHaveBeenCalled()
+    expect(ctx.tools.entries(agent)).toEqual([])
+    const { revision, catalog } = ctx.tools.toolPlan(agent)!
+    const draft = { revision, catalog, template: '', changeId: 'unsafe', overrides: [{ id: 'context_compact', mode: 'demand' as const, native: false }] }
+    expect(() => ctx.tools.toolPlan(agent, draft)).toThrow(/Native/)
+    expect(() => ctx.tools.applyToolPlan(agent, draft)).toThrow(/Native/)
+    expect(ctx.tools.selection(agent)?.revision).toBe(revision)
+    expect(ctx.tools.applyToolPlan(agent, { ...draft, overrides: [{ id: 'context_compact', mode: 'disabled', native: false }] }).revision).toBe(revision + 1)
   })
 })

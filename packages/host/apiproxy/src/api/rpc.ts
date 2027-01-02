@@ -288,6 +288,19 @@ export interface RpcErrorDetailsMap {
    * batches valid; the client restarts from the first batch.
    */
   'session-search-rejected': { reason: string }
+  /** The host composes no tool registry: no session can read or change a tool plan. */
+  'tools-unavailable': { sessionId: SessionId }
+  /**
+   * The registry refused a tool plan draft: it names no offered template, the
+   * session runs without a plan, or the change id was committed with other
+   * content. The message is the registry's own text.
+   */
+  'tools-plan-invalid': { sessionId: SessionId }
+  /**
+   * A tool plan change was previewed against an earlier revision or a moved
+   * tool catalog. The committed plan is unchanged; preview again.
+   */
+  'tools-plan-conflict': { sessionId: SessionId }
 }
 
 /** Closed error-code union (the keys of RpcErrorDetailsMap). */
@@ -404,6 +417,9 @@ export const RPC_ERROR_CODES = [
   'usage-unavailable',
   'usage-request-rejected',
   'session-search-rejected',
+  'tools-unavailable',
+  'tools-plan-invalid',
+  'tools-plan-conflict',
   'job-output-unavailable',
   'artifact-unavailable',
 ] as const satisfies readonly RpcErrorCode[]

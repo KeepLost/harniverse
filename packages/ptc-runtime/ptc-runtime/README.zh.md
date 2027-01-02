@@ -9,6 +9,10 @@ kind: "package-reference"
 
 ## 概述
 
+受限引导脚本可以捕获 `__reference`，把引用键送给 `onReference`。程序开始前运行时移除此入口。
+
+有多个全局对象时，传入 `restricted.roots`，每个根使用唯一且匹配的绑定名。可信 `setup` 调用 `register(value, describe, keys?, data?, heading?)`，为对象或函数关联生成说明的函数及可选引用键、公开 JSON 数据和标题。要提供带 `to_json()` 的声明，在 `data` 中给出 `kind` 和 `path`。若同时提供引用键和该根的 `onReference`，展示时输出可选标题再上报键，否则打印说明。只有经过检查的[项目](../../../docs/subsystems/ptc-runtime.md#restricted-typescript-projects)使用各根的环境声明 `declaration`。读取类型不会触发执行或查阅。
+
 使用 `dsh-ptc-runtime` 执行调用宿主异步函数的模型程序。请求返回无损 JSON、有序输出片段或结构化失败；Promise 拒绝表示调用方误用。绑定返回值还可携带宿主签发的 `PtcImage` 值与 `PtcInspectableValue` 文本，请求也可丢弃完成值而不校验。提供方隔离不同状态所有者，并声明源码是异步函数体、REPL 语句还是脚本。`retainsState` 报告提供方是否为显式所有者保留内存，直到释放，但不会从 Session 恢复这些内存。语言与隔离描述符标识语法和执行基底，不提供安全保证。
 
 ## 目录
@@ -81,6 +85,8 @@ binding-global 与 error-class 名称是语言可移植的：必须匹配 `[A-Za
 ### 词汇
 
 `PtcRunRequest` 携带程序、Host 绑定、取消和可选执行选择。`PtcRunSpec` 要求已解析的 cwd 和明确的数值或 null 截止选择。`PtcBindingNamespace` 声明程序全局对象与可选的类型化拒绝构造器。`PtcRunResult` 将输出／值、失败与 `PtcRunSandbox` 事实分开；确切字段与提供方义务见 [`src/types.ts`](src/types.ts)。
+
+`supportsRestricted` 报告 `run` 是否接受 `restricted` 请求：程序在受限单元中求值，只有声明的绑定与 `inspect`、数值型 `timeoutMs`，没有 cwd、状态或沙箱策略，`bootstrap` 是在程序前运行一次的可信 JavaScript。没有该单元的提供方拒绝此类请求，绝不回退到通用执行。在受限运行中，`PtcBindingFunction` 的第二个参数是本次运行的中止信号，在运行停止时被取消。
 
 ### 可移植标识符
 

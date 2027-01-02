@@ -380,6 +380,12 @@ function registerPersistentPwsh(ctx: Context, config: ResolvedConfig): void {
 
   ctx.tools.register(defineTool({
     name: 'pwsh',
+    sdk: {
+      module: 'shell',
+      guide: 'Runs one command in the session\'s persistent PowerShell shell and returns its output as text, ending with `[exit code: N]` for a non-zero exit: '
+        + 'check that marker before building on a result. State (cwd, variables) persists between calls, unlike the plain pwsh tool. '
+        + 'Long output is cut to its tail and says so. Send only the fields that change this call.',
+    },
     description: config.description,
     parameters: {
       command: {

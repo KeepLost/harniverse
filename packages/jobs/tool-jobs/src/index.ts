@@ -302,6 +302,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.systemPrompt.section({
     name: 'tool:jobs',
     order: 106,
+    tools: ['job_output', 'job_list', 'job_kill'],
     text: 'Track every background job id returned by bash, pwsh, or terminal_send. These ids are not subagent Session ids: never pass a subagent Session id to job_output, job_list, or job_kill. '
       + 'You are notified in-session when a job finishes; the notice names only the job id and its status — read the output with job_output. '
       + 'Do not busy-poll or sleep on one; keep working on independent steps and do not duplicate a running job\'s work. '
@@ -346,6 +347,15 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'job_output',
+    sdk: {
+      module: 'jobs', name: 'output',
+      overview: 'For background commands, list jobs, collect output by job ID or stop a running job.',
+      guide: "Returns `{ text, job }`: the job's output since the previous read, and its status. "
+        + 'Non-blocking unless `wait: true`, which blocks up to `timeout_ms` (30000 ms by default); '
+        + 'a wait that ends first returns with the job still `running` and leaves it alive, so wait again or pass a larger `timeout_ms` instead of polling. '
+        + '`extract: true` writes the complete output to a file and returns its path. '
+        + 'Job ids come from bash, pwsh, or terminal tools, never from a subagent Session id.',
+    },
     description: 'Read a shell or terminal background job. Subagent Session ids are not valid here. Stream jobs return only output since the previous read; '
       + 'final-output jobs return their result after settlement. Every response ends with '
       + `\`[status: ...]\`. Reads are non-blocking unless \`wait: true\`, which waits up to ${waitDefault} ms by default and at most ${waitCap} ms.`,
@@ -415,6 +425,10 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'job_list',
+    sdk: {
+      module: 'jobs', name: 'list',
+      guide: 'Returns the shell and terminal background jobs of this session, running and finished, as `{ id, kind, label, status }` records.',
+    },
     description: 'List your shell and terminal background jobs (running and finished) with their ids, kinds, and statuses. Subagent Sessions are managed separately and do not appear here.',
     parameters: {},
     // Listing reads a status snapshot and consumes no output cursor or completion notice.
@@ -438,6 +452,10 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'job_kill',
+    sdk: {
+      module: 'jobs', name: 'kill',
+      guide: 'Requests cancellation of a running job and returns `{ outcome, job }` at once; the job settles as killed once its work stops.',
+    },
     description: 'Request cancellation of a running shell or terminal background job by job id. Subagent Sessions are managed separately and must not be passed here. Returns immediately; the job settles as killed once its work actually stops.',
     parameters: {
       job_id: { type: 'string', required: true, description: 'Job id returned by bash, pwsh, terminal_send, or another job-producing tool; do not use a subagent Session id.' },

@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
+import Group from '@deepseek-ai/cordis-plugin-group'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -401,7 +402,7 @@ describe('rejecting a composition that cannot be used', () => {
     // function is callable on its own, so the boundary holds there too.
     const preset = await ctx.agentPresets.resolve('standard')
 
-    await expect(mountPreset(ctx, preset)).rejects.toThrow(/unscoped context/)
+    await expect(mountPreset(ctx, preset, { files: [preset.path], path: preset.path, patches: [] })).rejects.toThrow(/unscoped context/)
   })
 
   it('reports the known ids when a preset is unknown', async () => {
@@ -790,7 +791,7 @@ describe('editing a composition file', () => {
     // caller need not, and the projection must still name the Profile.
     const standingKey = { agentPreset: 'runtime-less-direct' }
     const standing = createScope(scoped, standingKey)
-    await mountPreset(standing.ctx, preset, [{ id: 'only', disabled: false }])
+    await mountPreset(standing.ctx, preset, { files: [preset.path], path: preset.path, patches: [] }, [{ id: 'only', disabled: false }])
     const handle = await scoped.agents.create({
       sessionId: SessionId('sess-runtime-less'),
       setup: (agentCtx: Context) => {
@@ -858,5 +859,63 @@ describe('editing a composition file', () => {
 
     expect(warnings.map(entry => String(entry[0])))
       .toContain('agent-presets/change listener threw')
+  })
+})
+
+describe('a preset that extends another', () => {
+  const plugin = join(FIXTURES, 'plugins', 'contribute.js')
+  const row = (id: string, tool: string): string => `- id: ${id}\n  name: ${plugin}\n  config:\n    tool: ${tool}\n`
+
+  async function roster(presets: Readonly<Record<string, { composition: string; metadata?: string }>>): Promise<string> {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-preset-extends-'))
+    for (const [id, { composition, metadata }] of Object.entries(presets)) {
+      await mkdir(join(root, id))
+      await writeFile(join(root, id, COMPOSITION_FILE), composition)
+      if (metadata !== undefined) await writeFile(join(root, id, 'preset.yml'), metadata)
+    }
+    return root
+  }
+
+  async function on(root: string, id = 'child'): Promise<Context> {
+    const scoped = await harness({ default: id, roots: [{ path: root, trust: 'user' }], includeUserRoot: false })
+    scoped.loader.builtins.group = Group
+    return scoped
+  }
+
+  it('mounts the base rows with its own full rows overriding by id, at any depth, and its inserts', async () => {
+    const root = await roster({
+      base: { composition: `${row('a', 'alpha')}- id: grp\n  name: cordis:group\n  group: true\n  config:\n${row('nested', 'nested-base').replace(/^(.)/gm, '    $1')}` },
+      child: { composition: `${row('a', 'overridden')}${row('nested', 'nested-overridden')}${row('b', 'beta')}`, metadata: 'extends: base\n' },
+    })
+    const scoped = await on(root)
+    const agent = await agentOn(scoped, 'sess-extends')
+    expect(toolNames(scoped, agent)).toEqual(['beta', 'nested-overridden', 'overridden'])
+  })
+
+  it('reads a base edited later as the next generation', async () => {
+    const root = await roster({
+      base: { composition: row('a', 'alpha') },
+      child: { composition: row('b', 'beta'), metadata: 'extends: base\n' },
+    })
+    const scoped = await on(root)
+    await agentOn(scoped, 'sess-before')
+    await writeFile(join(root, 'base', COMPOSITION_FILE), row('a', 'alpha-edit'))
+    expect(toolNames(scoped, await agentOn(scoped, 'sess-after'))).toEqual(['alpha-edit', 'beta'])
+  })
+
+  it('marks a preset whose base is missing, broken, or cyclic instead of mounting it', async () => {
+    const root = await roster({
+      child: { composition: '[]', metadata: 'extends: nowhere\n' },
+      chain: { composition: '[]', metadata: 'extends: broken\n' },
+      broken: { composition: '- id: a\n' },
+      loop: { composition: '[]', metadata: 'extends: cycle\n' },
+      cycle: { composition: '[]', metadata: 'extends: loop\n' },
+    })
+    const scoped = await on(root, 'chain')
+    const broken = new Map((await scoped.agentPresets.list()).map(preset => [preset.id, preset.broken]))
+    expect(broken.get('child')).toMatch(/extends preset "nowhere", which is not on the roster/)
+    expect(broken.get('chain')).toMatch(/extends preset "broken", which is broken/)
+    expect(broken.get('loop')).toMatch(/cycles through preset "(loop|cycle)"/)
+    await expect(agentOn(scoped, 'sess-chain')).rejects.toThrow(/which is broken/)
   })
 })

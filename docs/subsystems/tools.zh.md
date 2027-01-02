@@ -73,6 +73,18 @@ interface ToolDefinition extends ToolSchema {
    */
   timeoutMs?: number
   /**
+   * Stable provider identity across reconnects and reloads; an MCP server
+   * reports `mcp:<server>`. A name rebound to another provider under a plan
+   * does not inherit the previous member setting.
+   */
+  readonly providerId?: string
+  /** Stable operation identity inside the provider (an MCP server's original tool name). */
+  readonly operationId?: string
+  /** The default is append-only. Replacing earlier conversation content requires a direct call. */
+  readonly history?: 'rewrite'
+  /** SDK navigation metadata: module path, member name, overview, guide and relations. */
+  readonly sdk?: ToolNavigation
+  /**
    * Pure synchronous classifier for overlap with sibling tool calls. Only
    * `true` opts in; omission, exceptions, non-`true` returns, and invalid
    * `defineTool` arguments are exclusive. This metadata is never model-visible.
@@ -498,6 +510,134 @@ type ObjectJsonSchema = JsonSchemaNode & { type: 'object' }
 
 完整的展示字段文档见 [`packages/core/tools/src/presentation.ts`](../../packages/core/tools/src/presentation.ts)。`bash` schema 与执行器见 [shell.md](shell.md)；通用后台控制见 [jobs.md](jobs.md)。
 
+## 会话工具方案与 `tools` SDK
+
+组合用 `presentPlans` 声明模板。会话复制一份选择，注册表在每个调用入口执行它。`native` 成员只接受直调，声明 `history: 'rewrite'` 的工具只能选 Native 或禁用。其余启用的成员经 `navigation` 投影到 `tools`，按 `sdk.module` 和 `sdk.name` 寻址。内置模块目录及常驻函数声明进入系统提示词，外部模块信息保留在运行时上下文。详见[工具注册表](../../packages/core/tools/README.md)。
+
+```ts type-equiv
+/** A reusable selection a composition offers; a session copies one at import and edits its own copy. */
+interface ToolPlanTemplate {
+  /** Stable identifier a creation request or re-import names. */
+  readonly id: string
+  /** Display name; defaults to {@link id}. */
+  readonly label?: string
+  /** The template a session starts on when its creation request names none. */
+  readonly default?: boolean
+  /**
+   * Whether a session on this template needs a PTC runtime with a restricted
+   * evaluation unit; `false` only for a template that enables no tool at all.
+   */
+  readonly requiresRuntime?: boolean
+  /** Members whose declaration is provided up front, reached through the SDK. */
+  readonly resident?: readonly string[]
+  /** Members reached through the SDK after navigation. */
+  readonly demand?: readonly string[]
+  /** Members declared up front for direct calls only, outside the SDK. */
+  readonly native?: readonly string[]
+}
+```
+
+```ts type-equiv
+/** The committed selection of one session at one revision. */
+interface ToolPlanSelection {
+  /** Monotonic; starts at 1 and advances once per committed change. */
+  readonly revision: number
+  /** The template the selection was copied from; informational after the copy. */
+  readonly template: string
+  readonly members: readonly ToolPlanMember[]
+}
+```
+
+```ts type-equiv
+/**
+ * A proposed change: re-import a named template, or (`''`) edit the session's
+ * current selection, applying overrides on top. `revision` and `catalog` are
+ * what the client previewed; a commit against a moved value is a conflict.
+ */
+interface ToolPlanDraft {
+  readonly template: string
+  readonly revision: number
+  readonly catalog: string
+  /** Deduplicates retries of one change. */
+  readonly changeId: string
+  readonly overrides: readonly ToolPlanOverride[]
+}
+```
+
+```ts type-equiv
+/** A preview or the committed state of one session's plan. */
+interface ToolPlanView {
+  readonly revision: number
+  /** Identity of the registered tools the view was computed against. */
+  readonly catalog: string
+  readonly template: string
+  readonly templates: readonly string[]
+  readonly members: readonly ToolPlanMemberView[]
+  /** Serialized bytes of the request header this selection produces. */
+  readonly bytes: number
+  /** Whether this selection changes the request header against the committed one. */
+  readonly headerChanged: boolean
+  /** Whether tool executions of this session are in flight. */
+  readonly running: boolean
+}
+```
+
+```ts type-equiv
+/** One member as the management views list it. */
+interface ToolPlanMemberView {
+  readonly id: string
+  readonly name: string
+  /** SDK module path; empty when the provider declared none. */
+  readonly module: string
+  /** Stable provider identity; `builtin` for in-process tools that declare none. */
+  readonly provider: string
+  readonly mode: ToolMemberMode
+  readonly native: boolean
+  /** Whether a tool of this name is registered now. */
+  readonly available: boolean
+  /** Whether the provider is an external MCP server. */
+  readonly external: boolean
+}
+```
+
+```ts type-equiv
+/** One enabled tool as the caller has already decided to present it. */
+interface NavigationEntry {
+  readonly definition: ToolDefinition
+  /** The SDK module path the session presents this tool under. */
+  readonly module: string
+  /** Whether the full declaration is provided up front. */
+  readonly resident: boolean
+  /** A confined program owns escalation for all its nested calls. */
+  readonly confined: boolean
+}
+```
+
+```ts type-equiv
+/** Provider-declared SDK metadata: where a tool lives, what it is for, and what it leads to. */
+interface ToolNavigation {
+  /** Change this for behavioral changes such as defaults absent from the schema. */
+  readonly revision?: string
+  /** Member key within the module. Defaults to the registered tool name. */
+  readonly name?: string
+  /** Short SDK-specific descriptions for existing input fields; types and requiredness stay canonical. */
+  readonly parameters?: Readonly<Record<string, string>>
+  /** Dotted module path under `tools`; omitted uses the session's default for the tool, empty places the member at the root. */
+  readonly module?: string
+  /** When to use this capability. Distinct contributions from enabled members form the module description. */
+  readonly overview?: string
+  /**
+   * How a program uses the tool: what it returns and the mistakes to avoid, a
+   * few sentences written for a caller that has the declaration beside it.
+   * Shown instead of the description wherever the model reaches the tool
+   * through the SDK only; omitted keeps the description.
+   */
+  readonly guide?: string
+  readonly relations?: readonly ToolNavigationRelation[]
+}
+```
+
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -608,6 +748,80 @@ Tool registry and execution pipeline. Scoped registrations shadow globals; one v
  * @returns the exact disposer that restores the deployment default.
  */
 presentAs(mode: ToolPresentationMode): () => void
+
+/**
+ * Offer tool plan templates to every agent composed under the calling scope
+ * and project planned scopes into the `tools` SDK: the `tools:sdk` section and
+ * the `tools:sdk-navigation` runtime context render per scope. A session
+ * copies a template at import and thereafter runs on its own selection;
+ * until a selection exists, no tool of a planned scope is reachable. One
+ * declaration per scope; the nearest one on a scope chain wins.
+ * @param templates - the templates to offer, copied at declaration.
+ * @returns the disposer that withdraws the declaration; existing selections keep gating.
+ * @throws from an unscoped context, for an empty list, or for duplicate ids.
+ */
+presentPlans(templates: readonly ToolPlanTemplate[]): () => void
+
+/**
+ * Read the tool plan templates a scope chain offers.
+ * @param scope - the viewing scope; omitted reads the global chain alone.
+ * @returns the nearest declared templates on the chain, or `undefined` where no composition declared any.
+ */
+plans(scope?: ScopeKey): readonly ToolPlanTemplate[] | undefined
+
+/**
+ * The enabled, registered tools of one planned agent as the SDK presents
+ * them, in selection order. Direct-only members have no SDK binding.
+ * @param agent - the agent whose selection to project.
+ * @returns one entry per enabled registered member; empty without a plan.
+ */
+entries(agent: Agent): NavigationEntry[]
+
+/**
+ * Read the committed tool plan selection of one agent.
+ * @param agent - the agent whose selection to read.
+ * @returns the selection, or `undefined` when the agent runs without a plan.
+ */
+selection(agent: Agent): ToolPlanSelection | undefined
+
+/**
+ * Give an agent its session-owned selection before publication: restore the
+ * selection its log records, or copy a template into a fresh session. A
+ * restored selection is never re-appended and creation arguments never
+ * override it.
+ * @param agent - the agent being set up, composed under a scope that declares templates.
+ * @param template - the template a fresh session copies; omitted takes the declared default. `{ copyFrom }` copies
+ *   another agent's committed selection instead, so a child that inherits its parent's composition starts on the parent's tools.
+ * @throws when the scope declares no templates, when a fresh session names no offered template,
+ *   when the template needs a restricted runtime the deployment lacks, when the agent to copy from runs without a plan,
+ *   or when the recorded event is unreadable.
+ * @returns Nothing; the selection is recorded in the session log and enforced from here on.
+ */
+initializeToolPlan( agent: Agent, template?: string | { readonly copyFrom: Agent }, ): void
+
+/**
+ * Preview a session's tool plan: the committed state, or what a draft would
+ * produce. Nothing is appended and nothing is enforced differently.
+ * @param agent - the agent whose plan to read.
+ * @param draft - the proposed change; omitted reads the committed state.
+ * @returns the preview, or `undefined` when the agent runs without a plan.
+ * @throws when the draft names no offered template.
+ */
+toolPlan(agent: Agent, draft?: ToolPlanDraft): ToolPlanView | undefined
+
+/**
+ * Commit a previewed draft as the session's next selection. The event is the
+ * record; calls prepared under the earlier revision or against a replaced
+ * registration are refused at dispatch. Retrying the committed draft returns
+ * the committed state without appending again.
+ * @param agent - the agent whose selection changes.
+ * @param draft - the previewed change.
+ * @returns the committed state.
+ * @throws a conflict when the revision or the registered catalog moved, the change id was committed with other content,
+ *   or the template is unknown.
+ * @returns The committed state.
+ */
+applyToolPlan(agent: Agent, draft: ToolPlanDraft): ToolPlanView
 
 /**
  * Present the tool calls no registered tool made under the calling scope
@@ -722,9 +936,9 @@ executionMode(exec: ToolExecutionInput): ToolExecutionMode
 async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>
 ```
 
-Types: [ScopeKey](scope.md)
+Types: [Agent](core.md) · [ScopeKey](scope.md)
 
-Source: [`packages/core/tools/src/index.ts:875`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:919`](../../packages/core/tools/src/index.ts)
 
 <a id="mcpmanagement-events"></a>
 
@@ -774,7 +988,7 @@ A tool was registered or unregistered, or a scoped restriction changed (the avai
 'tools/change'(): void
 ```
 
-Source: [`packages/core/tools/src/index.ts:202`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:212`](../../packages/core/tools/src/index.ts)
 
 <a id="toolscode-dispatch-log--waterfall"></a>
 
@@ -801,7 +1015,7 @@ Allow a listener to replace content in the DURABLE LOG COPY of one `run_code` su
 
 Types: [ContentBlock](llm-streaming.md) · [Scoped](scope.md)
 
-Source: [`packages/core/tools/src/index.ts:172`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:182`](../../packages/core/tools/src/index.ts)
 
 <a id="toolsexecute--waterfall"></a>
 
@@ -825,7 +1039,7 @@ Around-dispatch waterfall for timeout, retry, or metrics. `next()` returns a nor
 
 Types: [Scoped](scope.md)
 
-Source: [`packages/core/tools/src/index.ts:146`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:156`](../../packages/core/tools/src/index.ts)
 
 <a id="toolsfinalize-result--waterfall"></a>
 
@@ -849,7 +1063,7 @@ Transform a complete normalized result after definition-owned `finalizeContent` 
 
 Types: [Scoped](scope.md)
 
-Source: [`packages/core/tools/src/index.ts:183`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:193`](../../packages/core/tools/src/index.ts)
 
 <a id="toolspost-execute--waterfall"></a>
 
@@ -874,7 +1088,7 @@ Accept, replace, enrich, or block a normalized dispatch result. `next()` accepts
 
 Types: [Scoped](scope.md)
 
-Source: [`packages/core/tools/src/index.ts:158`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:168`](../../packages/core/tools/src/index.ts)
 
 <a id="toolspre-execute--waterfall"></a>
 
@@ -897,7 +1111,7 @@ Allow, deny, or ask before dispatch. `next()` delegates to allow; missing approv
 
 Types: [Scoped](scope.md)
 
-Source: [`packages/core/tools/src/index.ts:135`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:145`](../../packages/core/tools/src/index.ts)
 
 <a id="toolsresult--emit"></a>
 
@@ -918,5 +1132,5 @@ Observe the frozen, lossless-JSON final outcome. Listener failures are contained
 
 Types: [Scoped](scope.md)
 
-Source: [`packages/core/tools/src/index.ts:191`](../../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:201`](../../packages/core/tools/src/index.ts)
 <!-- END GENERATED cordis-surface -->

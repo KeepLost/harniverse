@@ -36,6 +36,13 @@ export interface AgentPreset {
   /** Default human-supervision mode applied before this profile's agent is published. */
   readonly supervisionMode?: 'supervised' | 'unsupervised'
   /**
+   * The preset whose composition this one mounts as its base. The base's file
+   * is what mounts; each of this preset's own rows — a complete, valid row —
+   * replaces the base row of the same id (at any group depth) or inserts after
+   * the base rows.
+   */
+  readonly extends?: string
+  /**
    * Why this preset cannot compose a session, absent when it can. A broken
    * preset stays on the roster — hiding it would leave its directory blocking
    * the id with nothing to see or delete — but every mounting path refuses it

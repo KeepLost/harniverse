@@ -24,6 +24,7 @@ export function apply(ctx: Context, _config: Config = {}): void {
   const governor: GovernorService = ctx.governor
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'resource_quota',
+    sdk: { module: 'resources', name: 'quota', overview: 'Check memory usage and limits for this session or request a quota adjustment.' },
     description: 'Read or negotiate the memory quota of YOUR current session. Get returns the effective limit, the global budget, and current usage. Set with memoryBytes to request a different explicit quota (a raise is admitted only at or above 64MiB; a lower quota has no minimum); omit memoryBytes to drop the explicit quota and rejoin the shared pool. Raises may require user approval and are clamped by the remaining global budget when one is configured. This tool cannot touch other sessions or the global budget.',
     parameters: {
       action: { type: 'string', required: true, enum: ['get', 'set'], description: 'get reads the quota state; set negotiates a change.' },

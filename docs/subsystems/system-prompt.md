@@ -39,13 +39,22 @@ interface ToolProviderResult {
 
 ## Prompt sections
 
-`PromptSection` is a readonly same-process registration contract. Its text may be static or resolved from the current assembly context. One effective `complete` section becomes the sole prompt section after cooperative assembly.
+`PromptSection` is a readonly same-process registration contract. Its text may be static or resolved from the current assembly context. A section about tools names them with `tools`; `dsh-tools` then keeps it only for a scope that can reach one of them, and for a session on a tool plan only when one is declared up front. One effective `complete` section becomes the sole prompt section after cooperative assembly.
 
 ```ts type-equiv
 /** One contributed section of the system prompt (registry input). */
 interface PromptSection {
   /** Unique name — a duplicate registration throws (see {@link SystemPrompt.section}). */
   readonly name: string
+  /**
+   * The tools this contribution is about. Assembly resolves the names
+   * (`{@link AssembledSection.tools}`); the tool registry then keeps the
+   * contribution for a scope that can reach one of them, and, for a session
+   * on a tool plan, only when one is declared to the model up front. A
+   * session that reaches a named tool only on demand reads the text through
+   * `inspect` instead. Omitted: the contribution never depends on a tool.
+   */
+  readonly tools?: readonly string[]
   /**
    * Sections are concatenated in ascending order. Convention: `-100` is the
    * harness identity, `0` the deployment persona, tool guidance uses 100–199;
@@ -83,6 +92,11 @@ interface PromptSection {
 interface PromptContext {
   /** Unique name — a duplicate registration throws (see {@link SystemPrompt.context}). */
   readonly name: string
+  /**
+   * The tools this contribution is about, gated like {@link PromptSection.tools}
+   * but never carried as on-demand guidance.
+   */
+  readonly tools?: readonly string[]
   /** Contexts are joined in ascending order. */
   readonly order: number
   /** Static text or a provider evaluated for each assembly. Empty text contributes nothing. */
@@ -169,7 +183,7 @@ variable(name: string, provider: (context: AssembleContext) => string | undefine
 async assemble(context: AssembleContext = {}): Promise<PromptAssembly>
 ```
 
-Source: [`packages/core/system-prompt/src/index.ts:368`](../../packages/core/system-prompt/src/index.ts)
+Source: [`packages/core/system-prompt/src/index.ts:386`](../../packages/core/system-prompt/src/index.ts)
 
 <a id="system-prompt-events"></a>
 

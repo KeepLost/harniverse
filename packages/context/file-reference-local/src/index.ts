@@ -48,7 +48,7 @@ export class LocalFileReferenceService extends FileReferenceService {
     const installPrompt = (agent: Agent): void => {
       if (this.promptFibers.has(agent)) return
       const fiber = agent.ctx.inject(['systemPrompt', 'tools'], (scope) => {
-        scope.systemPrompt.section({ name: 'context:file-reference', order: 99, text: () => agent.ctx.tools.get('read', agent) === undefined ? '' : FILE_REFERENCE_PROMPT })
+        scope.systemPrompt.section({ name: 'context:file-reference', order: 98, text: () => agent.ctx.tools.get('read', agent) === undefined ? '' : FILE_REFERENCE_PROMPT })
       })
       this.promptFibers.set(agent, fiber)
     }

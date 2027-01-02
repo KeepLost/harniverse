@@ -206,6 +206,35 @@ function bashDescription(
 }
 
 /**
+ * How a program uses the shell tool: the results it branches on and the
+ * mistakes to avoid, for the SDK declaration of a session that reaches the
+ * tool through programs only.
+ * @param shellName - the platform shell the executor runs.
+ * @param backgroundEnabled - whether `run_in_background` is offered.
+ * @param limits - the foreground timeout bounds, when the executor declares them.
+ * @param promoteOnTimeout - whether an explicitly timed-out command continues as a job.
+ * @returns the guide shown beside the declaration.
+ */
+function bashGuide(
+  shellName: string,
+  backgroundEnabled: boolean,
+  limits: ShellTimeoutLimits | undefined,
+  promoteOnTimeout: boolean,
+): string {
+  return `Runs one \`${shellName} -c\` command and returns \`{ kind: 'foreground', exitCode, timedOut, stdout: { text, truncated, spillPath? }, stderr }\`: `
+    + 'check `exitCode` before building on a result. Each call is a fresh shell, so pass `workdir` instead of `cd`. '
+    + 'Long output keeps its tail; if `truncated`, check `spillPath` for the rest. '
+    + (backgroundEnabled ? '`run_in_background: true` returns `{ kind: \'background\', jobId }` at once: collect that job with `tools.jobs.output` before the final answer. ' : '')
+    + (limits !== undefined
+      ? `Without \`timeoutMs\` a command is killed at ${limits.defaultMs} ms and reports \`timedOut: true\`; `
+        + (promoteOnTimeout
+          ? 'with an explicit `timeoutMs` an expired command keeps running and the result is `{ kind: \'timeout-background\', jobId }`. '
+          : 'with an explicit `timeoutMs` the limit is raised and an expired command is killed the same way. ')
+      : '')
+    + 'Send only the fields that change this call.'
+}
+
+/**
  * Present foreground calls as terminals and background starts as generic cards.
  * The command remains the title on both paths; foreground cwd is passed through
  * for the bridge to resolve, while background descriptions remain card content.
@@ -374,6 +403,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.systemPrompt.section({
     name: 'tool:bash',
     order: 105,
+    tools: ['bash'],
     text: 'Check the [exit code: N] marker on every bash result; investigate failures before moving on. '
       + 'Omit optional arguments that do not change this call.'
       + (escalationModes.length > 0 ? ' On ordinary calls, omit both sandbox_permissions and justification; include them only for a denied command retried in a strictly wider mode with a non-empty reason.' : ''),
@@ -381,6 +411,16 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'bash',
+    sdk: {
+      module: 'shell',
+      overview: 'To run workspace commands, execute a shell and check its output and exit status.',
+      parameters: {
+        description: 'Summarize the command in 5–10 words.',
+        timeoutMs: 'Foreground time limit in milliseconds, capped by the configured maximum.',
+        run_in_background: 'Return a job ID immediately. No command timeout applies.',
+      },
+      guide: bashGuide(defaultShellName(), backgroundEnabled, timeoutLimits, promoteOnTimeout),
+    },
     description: bashDescription(backgroundEnabled, escalationModes, timeoutLimits, promoteOnTimeout),
     parameters: {
       command: { type: 'string', required: true, description: 'The bash command to execute.' },

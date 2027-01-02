@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
+import { PLAN_TEMPLATES } from '@deepseek-ai/dsh-agent-tool-presentation/plans'
 import type { Agent, ModelSelection, ModelSelectionRef } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -33,13 +34,14 @@ import { MISSING_TASK, TaskError, readTask } from './input.ts'
 import { answer, reportEvent, shellExitCode, type HeadlessIo } from './output.ts'
 import type { HeadlessStartupValues } from './startup.ts'
 import type {} from '@deepseek-ai/dsh-tools'
+import type { ToolPlanMemberView } from '@deepseek-ai/dsh-tools'
 import { effectiveCwd } from '@deepseek-ai/dsh-working-directory'
 
 /** Stable Cordis plugin name. */
 export const name = 'headless-runner'
 
 /** Core services required before the one-shot turn can start. */
-export const inject = ['agentDefaultModel', 'agents', 'sessions', 'sandboxPolicy', 'approval', 'modelPolicy']
+export const inject = ['agentDefaultModel', 'agents', 'sessions', 'sandboxPolicy', 'approval', 'modelPolicy', 'tools']
 
 /** Plugin config: the invocation resolved from this app's injected provider service. */
 export type Config = HeadlessStartupValues
@@ -53,13 +55,23 @@ export const Config: z<Config> = z.object({
   model: z.string(),
   permission: z.union(['read-only', 'workspace-write', 'danger-full-access'] as const),
   timeoutMs: z.number().step(1).min(1).max(MAX_TIMER_DELAY_MS),
+  toolPlan: z.string(),
 })
 
 /** A refusal the runner reports verbatim under its own code, unlike arbitrary stream or provider errors. */
 class UsageError extends TaskError {
-  constructor(readonly code: 'INVALID_PERMISSION', message: string) {
+  constructor(readonly code: 'INVALID_PERMISSION' | 'INVALID_TOOL_PLAN', message: string) {
     super(message)
   }
+}
+
+/** The plan a session runs on, as `--json` reports it after the session row. */
+interface ToolPlanRow {
+  type: 'toolPlan'
+  sessionId: string
+  template: string
+  revision: number
+  members: readonly ToolPlanMemberView[]
 }
 
 /** One top-level session of this home, as `sessions` prints it. */
@@ -228,8 +240,23 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
     }
     const selected: ModelSelectionRef = { current: selection, assembled: undefined }
     installModelSelection(agentCtx, selected)
+    // The headless composition is its own roster: the shipped plans are
+    // declared for this agent's scope alone, so a session that records a plan
+    // restores it and a fresh one copies the plan the flag named, while every
+    // other headless session stays planless.
+    const subject = agentCtx.agent
+    const template = resumed ? undefined : config.toolPlan
+    if (template === undefined && !(resumed && subject?.session.latestEvent(['tools/plan']) !== undefined)) return
+    agentCtx.tools.presentPlans(PLAN_TEMPLATES)
+    if (subject !== undefined && template !== undefined) agentCtx.tools.initializeToolPlan(subject, template)
   }
   const agentOptions = { provider: selection.provider, model: selection.model }
+  if (config.toolPlan !== undefined && resumed) {
+    throw new UsageError('INVALID_TOOL_PLAN', '--tool-plan starts a new session on a plan; a resumed session keeps the plan it records')
+  }
+  if (config.toolPlan !== undefined && ctx.get('tools') === undefined) {
+    throw new UsageError('INVALID_TOOL_PLAN', '--tool-plan needs a composition that mounts the tool registry')
+  }
   const { agent } = resumed ? await agents.resume({ resumeSessionId: id, agentOptions, setup })
     : await agents.create({ sessionId: id, meta: { cwd }, agentOptions, setup })
   await agent.whenIdle()
@@ -251,7 +278,13 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
     if (config.json) io.stdout.write(`${JSON.stringify(row)}\n`)
     if (config.progress && progress !== undefined) io.stderr.write(`dsh: ${progress}\n`)
   }
-  emit({ type: 'session', sessionId: id, resumed, provider: selection.provider, model: selection.model, mode }, `session ${id} (${mode})`)
+  const plan = ctx.get('tools')?.toolPlan(agent)
+  emit({ type: 'session', sessionId: id, resumed, provider: selection.provider, model: selection.model, mode },
+    `session ${id} (${mode}${plan === undefined ? '' : `, plan ${plan.template}`})`)
+  if (plan !== undefined) {
+    emit({ type: 'toolPlan', sessionId: id, template: plan.template, revision: plan.revision, members: plan.members } satisfies ToolPlanRow,
+      `tool plan ${plan.template} revision ${plan.revision}: ${plan.members.filter(member => member.mode !== 'disabled').length} of ${plan.members.length} tools enabled`)
+  }
   const firstSeq = agent.session.seq
   let failedAt = -1
   // Shell values exist only at execution. Pair the scalar with the committed result;

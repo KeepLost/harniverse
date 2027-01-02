@@ -99,11 +99,20 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps): void {
   ctx.systemPrompt.section({
     name: 'tool:read',
     order: 100,
+    tools: ['read'],
     text: 'Use the read tool — not shell commands like cat, sed, head, or tail — to inspect text files. Use offset and limit to read a line range or continue a large file. Results include line numbers. Pass returned offset and line_byte_offset values unchanged to continue partial long lines. Legacy-encoded files decode automatically; an FS_NOT_TEXT result lists encodings you can pass as encoding to re-read the file.',
   })
 
   ctx.tools.register(defineTool({
     name: 'read',
+    sdk: {
+      module: 'files',
+      overview: 'For workspace changes, locate files, read their contents and apply targeted edits.',
+      guide: 'Returns `{ path, offset, lines: [{ number, text, complete? }], totalLines?, next? }`. '
+        + 'Use it for every file read, never shell text commands such as cat, sed -n, head, or tail: every line carries its number. '
+        + 'When `next` is present the file continues there: pass `offset: next.offset, line_byte_offset: next.lineByteOffset` unchanged. '
+        + `A line with \`complete: false\` was cut at ${caps.maxLineLength} characters and continues the same way.`,
+    },
     description: 'Read a text file and return line-numbered content. Files decode as UTF-8 by default; legacy encodings are detected from the machine locale, or name one with encoding.',
     parameters: {
       file_path: { type: 'string', required: true, description: 'Path to read, resolved by the filesystem backend.' },

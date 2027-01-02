@@ -99,7 +99,7 @@ Use the edit tool for targeted changes to existing text files. It replaces liter
 
 #### KV Cache 影响
 
-只要插件作用域和指导文本不变，前缀就保持稳定。工具限制不会移除该段，但插件启用或 dispose（资源释放）可能从该段开始使复用失效。
+可见指引和插件作用域不变时，前缀保持稳定。当三者均可见时，`apply_patch` 的直调指引位于 `glob` 与 `grep` 之间，顺序不受插件加载先后影响。
 
 ### 工具 schema
 

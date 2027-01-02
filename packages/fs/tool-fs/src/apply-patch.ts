@@ -16,15 +16,23 @@ interface ApplyPatchArgs extends FsEscalationArgs { input: string }
  */
 export function applyApplyPatchTool(ctx: Context, sandbox: FsSandboxController): void {
   ctx.systemPrompt.section({
-    name: 'tool:apply_patch', order: 103,
-    text: ({ scope }) => ctx.tools.get('apply_patch', scope) === undefined ? ''
-      : 'Prefer apply_patch over separate edit calls for changes across files or separated regions. '
+    name: 'tool:apply_patch', order: 103.5,
+    tools: ['apply_patch'],
+    text: 'Prefer apply_patch over separate edit calls for changes across files or separated regions. '
         + 'Give every hunk enough surrounding context lines to match one place in the current file. '
         + 'The whole patch is checked first (syntax, hunk matching, missing files) and a rejected patch changes nothing; '
         + 'once applying starts, operations run in order, stop at the first failure, and are not rolled back, so re-read affected files before retrying when needed.',
   })
   ctx.tools.register(defineTool({
     name: 'apply_patch',
+    sdk: {
+      module: 'files', name: 'patch',
+      guide: 'Applies one patch to several files (`*** Begin Patch` … `*** End Patch`; `*** Add File:`, `*** Update File:` '
+        + 'with `@@` hunks of context, `+` and `-` lines, `*** Delete File:`) and returns `{ phase, cancelled, operations, affectedPaths }`. '
+        + 'Every hunk is checked before anything applies; a rejected patch changes nothing. Once applying starts, operations run in order '
+        + 'and stop at the first failure without rollback, so read `operations[].status` and re-read affected files before retrying. '
+        + 'Existing files must have been read first.',
+    },
     description: 'Create, update, delete, or move UTF-8 text files with one patch; '
       + 'prefer it over multiple edit calls when a change spans several files or separated regions.',
     parameters: {

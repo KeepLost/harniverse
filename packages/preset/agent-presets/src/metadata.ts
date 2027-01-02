@@ -41,6 +41,8 @@ export interface PresetMetadata {
   readonly permissionPreset?: string
   /** Human-supervision mode applied before the agent is published. */
   readonly supervisionMode?: 'supervised' | 'unsupervised'
+  /** Id of the preset whose composition this one mounts as its base; own rows override by id or insert. */
+  readonly extends?: string
 }
 
 /** A non-empty trimmed string, or undefined for anything else. */
@@ -86,12 +88,14 @@ export async function readPresetMetadata(directory: string): Promise<PresetMetad
   const supervisionMode = record.supervisionMode === 'supervised' || record.supervisionMode === 'unsupervised'
     ? record.supervisionMode
     : undefined
+  const extendsId = text(record.extends)
   return {
     ...name === undefined ? {} : { name },
     ...description === undefined ? {} : { description },
     ...order === undefined ? {} : { order },
     ...permissionPreset === undefined ? {} : { permissionPreset },
     ...supervisionMode === undefined ? {} : { supervisionMode },
+    ...extendsId === undefined ? {} : { extends: extendsId },
   }
 }
 

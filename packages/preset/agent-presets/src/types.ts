@@ -18,6 +18,12 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
      * runtime it runs on. `undefined` while the session's preset records none.
      */
     presetDetail: string | undefined
+    /**
+     * The identity of the tool plan a session runs on — the template it was
+     * copied from and the committed revision — read from the session's
+     * `tools/plan` record. `undefined` while the session runs without a plan.
+     */
+    toolPlan: { readonly template: string; readonly revision: number } | undefined
   }
 }
 

@@ -333,6 +333,14 @@ export class FakeApiClient implements IApiClient {
     list: (payload: unknown) => this.record('skill.list', payload, this.onSkillList(payload)),
   }
 
+  readonly tools: IApiClient['tools'] = {
+    plan: (payload: unknown) => this.record('tools.plan', payload, Promise.resolve(ok({ sessionId: (payload as { sessionId: never }).sessionId, plan: null }))),
+    applyPlan: (payload: unknown) => this.record('tools.applyPlan', payload, Promise.resolve(ok({
+      sessionId: (payload as { sessionId: never }).sessionId,
+      plan: { revision: 1, catalog: '', template: 'chat', templates: ['chat'], members: [], bytes: 0, headerChanged: false, running: false },
+    }))),
+  }
+
   readonly goals: IApiClient['goals'] = {
     create: payload => this.record('goal.create', payload, Promise.resolve(ok({ ref: { id: 'fake-goal' as never, revision: 1 } }))),
     edit: payload => this.record('goal.edit', payload, Promise.resolve(ok({ ref: { id: 'fake-goal' as never, revision: 1 } }))),

@@ -31,6 +31,22 @@ tools:
 
 `SystemPrompt`：注册表通过 `ctx.systemPrompt.tools()` 自动将工具 schema 送入系统提示词组装。审批 seam 则在可用时使用（`ctx.get('approval')`，无静态注入）：未部署该 seam 时仍会将询问退化为拒绝，而无论是否存在该 seam，注册表都会保持活动。
 
+### 会话工具方案与 `tools` SDK
+
+组合可以用 `ctx.tools.presentPlans(templates)` 为其作用域声明工具方案模板；此后该作用域下的每个 Agent 都运行在一份会话自有的选择上，其他任何工具都不可达。`initializeToolPlan(agent, template?)` 在发布前赋予 Agent 选择——恢复或分叉会话记录的最近 `tools/plan` 事件、另一个 Agent 选择的副本（`{ copyFrom }`），或复制到新会话的模板——并在 `ctx.ptcRuntime` 没有受限执行单元时拒绝启用工具的模板。注册表在 `agent/created` 时为尚未获得选择的 Agent 应用它，因此那里的抛出会否决发布。`selection(agent)` 读取已提交的选择，`toolPlan(agent, draft?)` 预览已提交状态或一份草稿而不追加任何内容，`applyToolPlan(agent, draft)` 以对预览过的修订与已注册目录的串行比较并交换提交草稿（按 `changeId` 幂等），`entries(agent)` 列出已启用且已注册的工具供 SDK 投影使用。成员为 `disabled`、`demand`（通过 SDK 到达）或 `resident`（预先声明），`native` 标志指定成员只能直调；模板未命名的工具为禁用。
+
+对拥有选择的 Agent，`get`、`schemas` 与提示词装配只展示启用的成员加 `run_code`，请求头只携带 `run_code` 与 `native` 成员。只有当 `parent` 是本注册表为同一 Agent 仍在运行的执行签发的令牌时，调用才算嵌套。对 native 成员的嵌套调用、对非 native 成员的直接调用、命名禁用或不存在工具的调用，以及伪造的嵌套调用，都在 `tools/pre-execute`、审批与守卫之前解析为 `UNKNOWN_TOOL`。派发时注册表重新核对调用被准入时所依据的注册代与选择修订，因此在等待审批期间工具被重新绑定或方案被更改的调用会被拒绝。每次注册获得新的代；`ToolDefinition` 带可选的 `providerId` 与 `operationId`（成员设置所依据的稳定身份——MCP 服务器报告 `mcp:<server>` 及其自己的工具名）以及可选的 `sdk` 导航元数据。`tools/plan` 事件只记日志且为只增。
+
+`navigation(entries)` 从同一份有序目录投影启用的工具。`tools` 根初始化代码构建 SDK 树，为 `inspect` 注册对象身份。按需生成的环境声明使用同一批签名，包括按需函数。受限调用返回声明的 JSON 值，包括图像元数据。类型检查不授予访问权。系统段落包含用法和进程内常驻声明。外部模块及其常驻声明进入标有 `interpolate: false` 的运行时上下文。不可达的关联目标会被省略。
+
+启用 SDK 的工具方案在系统段落中常驻 `inspect` 文档。模型尚未收到函数完整签名时，必须先用 `inspect(fn)` 或查阅其模块展示声明，下一步读到结果后再调用。名字、保存在变量里的声明和打印的 JSON 都不能建立披露记录。`const d = inspect(fn)` 静默取得声明，`inspect(d)` 展示它。`d.to_json()` 返回独立副本，含 `kind`、`path`、`description`、`schema` 下的有效输入输出及可选 `relations`。模块的 `members` 包含直属函数和子模块摘要。展示签名占用结果预算，静默读取不占用。
+
+采用[工具方案](../../../.agents/notes/implemented/architecture/2026-12-31-session-tool-plans-and-restricted-ptc.md)时，`run_code` 要求受限求值，不保留状态，不能沙箱提权。注册表仅为可达的 Native 工具保留专门的直调指引。SDK 函数使用声明及 guide。空方案不渲染 SDK 使用规则。
+
+提供方用 `sdk.module` 与 `sdk.name` 指定模块与成员名，默认是根模块和注册名。`overview` 说明何时使用模块、能完成什么，`guide` 说明函数用途和易错点，缺省时使用工具描述。`parameters` 只替换字段说明，类型仍来自输入输出 schema。`relations` 指向其他可达成员。注册名仍用于权限、执行和持久化。
+
+`tools/disclosures` 在成功请求后保存已交付的完整声明版本。系统常驻、外部快照和受限引导脚本引用的完整结果均计入。版本由提供方、操作、路径、有效输入输出和 `sdk.revision` 决定；默认行为变化需更新该字段。缺声明或参数结构错误会在审批前拒绝，附上预算内完整声明。压缩、恢复和同版重载保留记录，权限仍逐次检查。
+
 ### 取消
 
 取消采用协作方式，并等待完全停稳。每次类型化调用都提供由调用方拥有的 `AbortSignal`；工具主体通过必填的只读 `exec.signal` 接收它，只有 `tools/execute` 包装层可以临时替换这个必填信号。注册表会在替换期间保留调用方取消，并且绝不会在已启动的同进程 Promise 尚未结算时提前返回。工具主体调用前发生的取消为 `ABORTED_BEFORE_DISPATCH`；工具主体被调用后发生的取消，只能将成功结果替换为 `ABORTED`。已开始的工具主体或 `tools/execute` 包装层在调用方取消后抛出 signal 的 reason，或不具备 `HarnessError` 身份、name 为 `AbortError` 的 `Error` 时，结果保留该 message 并携带 `ABORTED`，工具主体尚未开始时则为 `ABORTED_BEFORE_DISPATCH`；抛出的 reason 对象不带字符串 `message` 时（例如 Agent 取消原因），报告规范的 `tool call aborted` 消息，工具主体尚未开始时则为 `tool call aborted before dispatch`。拒绝、其他包装层失败、工具失败、后置策略失败或由超时机制产生的 `TOOL_TIMEOUT` 仍保留更具体的结果。入口处已中止的调用会实体化并冻结参数，随后跳过所有策略和分发阶段，只发布一个结果。每个异步工具都必须观测或转发该信号，并且只能在其负责的工作停止后结算。[工具取消 Agent Note](../../../.agents/notes/implemented/architecture/2026-07-19-cooperative-tool-cancellation.md) 规定完整约定和强制终止边界。
@@ -177,6 +193,20 @@ The available tools:
 #### KV Cache 影响
 
 只要 PTC 选择、生成的 SDK、传输 schema 和可见工具集合不变，前缀就保持稳定。模式或筛选器变更可能从第一个改变的提示词或 schema token 起使复用失效。
+
+### 会话工具方案
+
+#### 模型看到的内容
+
+顶层为 `run_code` 和 Native 工具。`tools:sdk` 包含调用规则、常驻声明与内置模块目录。`tools:sdk-navigation` 只携带外部模块和它们的常驻声明。按需函数可经 `inspect` 查阅。程序只能追加内容；替换历史的工具必须声明 `history: 'rewrite'`，只能直调或禁用。恢复时旧方案中启用的此类工具转为 Native，不改写日志。
+
+#### Token 影响
+
+与常驻声明和目录长度成正比。带 guide 的成员读 guide 而不读 description，关于它的直接调用指引完全不发送。
+
+#### KV Cache 影响
+
+只要选择与已注册定义不变，前缀就保持稳定。方案变更或工具重新注册会从第一个改变的声明起使复用失效。
 
 ### 工具调用历史与结果
 

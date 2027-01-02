@@ -97,6 +97,13 @@ describe('publicToolName', () => {
     const b = publicToolName('srv', 'admin_reset')
     expect(a).toBe(publicToolName('srv', 'admin.reset'))
     expect(a).not.toBe(b)
+    expect(publicToolName('srv', a.slice('mcp__srv__'.length))).not.toBe(a)
+    expect(publicToolName('a__b', 'c')).not.toBe(publicToolName('a', 'b__c'))
+    expect(publicToolName('a_', 'b')).not.toBe(publicToolName('a', '_b'))
+    const names = ['class', 'Class', 'get-sum', 'get_sum', 'constructor', '__proto__', 'x'.repeat(100), 'x'.repeat(101)]
+    const aliases = names.map(raw => publicToolName('srv', raw))
+    expect(new Set(aliases).size).toBe(names.length)
+    for (const name of aliases) expect(name).toMatch(/^[A-Za-z0-9_-]{1,64}$/)
   })
 })
 
@@ -232,6 +239,12 @@ describe('syncTools', () => {
     expect(ctx.tools.get('mcp__srv__dup')).toBeUndefined()
   })
 
+  it('rejects invalid wire identifiers before registering any member', async () => {
+    const client = createMockClient([{ name: '', inputSchema: { type: 'object' } }])
+    await expect(syncTools(client as never, ctx, defaultOpts, new Map())).rejects.toThrow('invalid tool name')
+    expect(ctx.tools.schemas()).toEqual([])
+  })
+
   it('keeps the previous generation when the fetch phase fails', async () => {
     const client = createMockClient([{ name: 'stable', inputSchema: { type: 'object' } }])
     const first = await syncTools(client as never, ctx, defaultOpts, new Map())
@@ -275,9 +288,13 @@ describe('syncTools', () => {
     const firstDisposers = await syncTools(client as never, ctx, defaultOpts, new Map())
     expect(ctx.tools.get('mcp__srv__old_tool')).toBeDefined()
 
+    const stale = ctx.tools.get('mcp__srv__old_tool')!
     client.listTools.mockResolvedValue({ tools: [{ name: 'new_tool', inputSchema: { type: 'object' } }], nextCursor: undefined })
     const secondDisposers = await syncTools(client as never, ctx, defaultOpts, firstDisposers)
 
+    // A definition outlives its registration only in a caller's hands: it fails before the transport.
+    await expect(stale.execute({}, { signal: testToolSignal } as never)).rejects.toThrow('stale')
+    expect(client.callTool).not.toHaveBeenCalled()
     expect(ctx.tools.get('mcp__srv__old_tool')).toBeUndefined()
     expect(ctx.tools.get('mcp__srv__new_tool')).toBeDefined()
     expect(secondDisposers.size).toBe(1)

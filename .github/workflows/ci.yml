@@ -333,7 +333,20 @@ jobs:
   node-24-long-session:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    name: node 24 / long session send
+    name: ${{ matrix.name }}
+    # One matrix row per history size, each on its own runner: two ultra-long
+    # scenarios sharing a runner contend for CPU and inflate each other's sends.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: node 24 / long session send
+            turns: '2000'
+          # The incident shape: 16,000 turns, 32,000 tool calls, a 121 MB log.
+          - name: node 24 / long session send 16k
+            turns: '16000'
+    env:
+      DSH_LONG_SESSION_TURNS: ${{ matrix.turns }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -386,8 +399,9 @@ jobs:
         run: pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium
 
       # The ultra-long session scenario: click-to-turn-start within 3 s (model time
-      # excluded), cold and warm, under a bounded Host heap.
-      - name: Build and run the long session send gate
+      # excluded), cold and warm, under a bounded Host heap. `DSH_LONG_SESSION_TURNS`
+      # selects the history size; every row holds the same budget.
+      - name: Build and run the long session send gate (${{ matrix.turns }} turns)
         run: pnpm run check:ci:long-session
 
 

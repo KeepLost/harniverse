@@ -726,7 +726,7 @@ it('orders enumeration by newest activity across both directions', async () => {
   const second = await host.delegate({ proof: proofFor(key), prompt: 'second' })
   const sessions = await readPeerSessions(root)
   await writePeerSessions(root, sessions.map(entry => entry.sessionId === first.sessionId
-    ? { ...entry, lastActivityAt: '2027-01-01T00:00:00.000Z' }
+    ? { ...entry, lastActivityAt: new Date(Date.now() + 60_000).toISOString() }
     : entry))
   const listed = await host.sessions({ proof: proofFor(key) })
   expect(listed.sessions.map(entry => entry.sessionId)).toEqual([first.sessionId, second.sessionId])

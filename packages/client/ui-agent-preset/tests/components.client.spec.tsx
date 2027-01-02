@@ -441,6 +441,40 @@ describe('the question a preset asks before a session starts', () => {
     expect(screen.getByText(`${en.choiceTitlePrefix}${en.acpAgentChoice}`)).toBeTruthy()
   })
 
+  it('names and refuses the values of a shipped tool plan in the active locale', () => {
+    const PLANS: AgentPresetSeatState = {
+      ...ASKING,
+      current: 'future',
+      options: [...SEAT_READY.options, { id: 'future', trust: 'system' }],
+      asking: {
+        presetId: 'future',
+        trust: 'system',
+        picks: {},
+        error: null,
+        choices: [{
+          id: 'toolPlan',
+          label: 'Tool plan',
+          default: 'development',
+          values: [
+            { id: 'development', label: 'Entwicklung', available: false, unavailableReason: 'no runtime', hint: 'ignored' },
+            { id: 'team-plan', label: 'Ignored', available: true },
+          ],
+        }],
+      },
+    }
+    renderSeat(PLANS)
+
+    expect(screen.getByText(`${en.choiceTitlePrefix}${en.toolPlanChoice}`)).toBeTruthy()
+    expect(screen.getByText(en.toolPlanDevelopment)).toBeTruthy()
+    expect(screen.queryByText('Entwicklung')).toBeNull()
+    // A shipped value's refusal reads from the locale; its preset-written hint never shows,
+    // and a value that is not shipped keeps the label the host sent.
+    expect(screen.getByText(en.toolPlanNeedsRuntime)).toBeTruthy()
+    expect(screen.queryByText(`${en.choiceUnavailablePrefix}no runtime`)).toBeNull()
+    expect(screen.getByText('Ignored')).toBeTruthy()
+    expect(screen.queryByText('team-plan')).toBeNull()
+  })
+
   it('hands a picked value to the staged preset\'s question', async () => {
     const actions = renderSeat(ASKING)
 

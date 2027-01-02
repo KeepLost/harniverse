@@ -111,11 +111,19 @@ export function registrarApply(ctx: Context, config: McpRegistrarConfig): void {
   const sync = (): void => {
     const handle = attachment?.connection
     const next = new Map<string, () => () => void>()
+    // Definitions of this projection fail as stale once a later projection
+    // replaces them, before any call reaches the transport.
+    const generation = { live: true }
     if (handle !== undefined) {
       for (const descriptor of handle.toolDescriptors()) {
-        const definition = descriptorToDefinition(config.serverName, descriptor, (rawName, args, exec) =>
-          handle.callTool(rawName, args, exec))
-        next.set(definition.name, () => ctx.tools.register(definition))
+        const definition = descriptorToDefinition(config.serverName, descriptor, (rawName, args, exec) => {
+          if (!generation.live) throw new Error(`tool "${descriptor.rawName}" is stale: the server replaced or removed it; read the current listing`)
+          return handle.callTool(rawName, args, exec)
+        }, config.serverId)
+        next.set(definition.name, () => {
+          const dispose = ctx.tools.register(definition)
+          return () => { generation.live = false; dispose() }
+        })
       }
     }
     // Swap: dispose the previous generation first so a re-registration of the

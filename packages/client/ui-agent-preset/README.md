@@ -28,6 +28,10 @@ Neither default-setting surface writes such a preset: the General row and the ma
 
 A third surface, beside the session title: the Profile THIS Session runs, as static chrome. It reads immutable `agentProfile` from the Session summary and resolves the display name against the same roster the General row reads. A preset's rows may also keep a `presetDetail` projection — a short qualifier such as the external agent an ACP session runs — and the label reads it after the preset's name. Until that roster read settles, the label renders nothing rather than flashing the raw preset id; once a completed roster genuinely lacks the session's preset (deployment drift), the id of record is the honest name.
 
+## The tool plan editor
+
+A fifth surface, beside the label: for a session whose `toolPlan` projection is defined, a button names the plan's template and opens a modal editor over `tools.plan` and `tools.applyPlan`. The editor shows the template picker, the committed revision, every member under its SDK module with its reach — off, on demand, always listed, or always listed with a direct call — and, once something is drafted, what the draft does: how many members it enables, disables, or can no longer find, and whether the model's tool header changes. Every change is previewed by the host before Apply enables; a commit the host refuses as stale keeps the committed plan and offers a re-read. A session the host holds no live agent for (open but not yet attached) still opens the editor, on the reason it cannot change anything until the first message; a session without a plan renders no button. Closing the editor or changing the authenticated principal drops the draft.
+
 ## What it reads and writes
 
 Options and the current default both come from one `agentPreset.list` call. The roster already reports which id a session with no explicit choice gets, so the row needs no settings-schema introspection; the write targets the `agent-presets` settings namespace's `default` field, which is what the host resolves at creation.
@@ -78,6 +82,8 @@ No direct invalidation. Changing the default never touches a running session's p
 
 ## Known Limitations and Deferred Work
 
+- **A cold session cannot change its plan yet** — the editor opens on the reason; the plan becomes editable once a message attaches the session.
+- **Only the shipped templates are translated** — a template another composition offers shows as its id.
 - **A preset without metadata is listed by id** — display text is optional, and a copy given no name deliberately falls back to its directory name rather than presenting itself identically to its source.
 - **A revealed path is display text, not a link** — where the host has no desktop opener the row shows the directory to copy by hand; the browser cannot open a host filesystem location itself.
 - **An unavailable reason is the host's own sentence** — the picker prefixes it in the active locale and shows the rest as the host worded it.

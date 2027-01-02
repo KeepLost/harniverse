@@ -582,6 +582,18 @@ export function apply(ctx: Context, config: Config): void {
     const wording = providerWording(provider.inheritsParentContext)
     disposeTool = ctx.tools.register(defineTool({
       name: toolName,
+      sdk: {
+        module: 'subagents', name: toolName === 'subagent' ? 'launch' : toolName,
+        guide: wording.description + (backgroundEnabled
+          ? ' Launches asynchronously by default; wait with `mode: "sync"` only if the next action needs the result. The child session ID is distinct from a job ID.'
+          : ' Waits for the initial result and returns the child session ID.'),
+        parameters: {
+          description: 'Summarize the task in 3–5 words.',
+          subagent_profile_id: 'Child profile ID private to this parent, distinct from an ordinary agent profile ID.',
+        },
+        relations: [{ to: 'subagent_message' }, { to: 'subagent_interrupt' }, { to: 'session_inspect' }, { to: 'subagent_profile_list' }],
+        overview: 'To delegate independent work in a separate context, launch a child agent and keep its session ID.',
+      },
       description: wording.description + (backgroundEnabled
         ? ' This tool starts a durable continuable child Session asynchronously by default. This subagent lifecycle is not a generic background job: never pass its Session id to `job_output`, `job_list`, or `job_kill`. When the initial turn settles, the runtime sends the parent a notice containing its outcome and any final assistant message. Use `subagent_message` with that Session id to message the child and `subagent_interrupt` to stop its current turn; read its state or transcript with `session_inspect`. Set `mode: sync` only when your next action depends on receiving the initial result.'
         : ' This tool starts a durable continuable child Session and waits for its initial result. This subagent lifecycle is not a generic background job: never pass its Session id to `job_output`, `job_list`, or `job_kill`. Use `subagent_message` and `subagent_interrupt` with that Session id, and `session_inspect` to read it.'),
@@ -747,14 +759,13 @@ export function apply(ctx: Context, config: Config): void {
   }
   if (backgroundEnabled) {
     // The section follows provider availability without its own manual
-    // lifecycle: empty text is omitted from rendered prompts while the tool is
-    // absent, and the registration itself stays owned by this plugin fiber.
+    // lifecycle: the registry omits it while the tool is absent, and the
+    // registration itself stays owned by this plugin fiber.
     ctx.systemPrompt.section({
       name: `tool:${toolName}`,
       order: SUBAGENT_SECTION_ORDER,
-      text: context => disposeTool === undefined || ctx.tools.get(toolName, context.scope) === undefined
-        ? ''
-        : `Use ${toolName} asynchronously by default. Start independent delegations together in one assistant message and continue useful work while they run. This subagent lifecycle is not a generic background job; never pass its Session id to job_output, job_list, or job_kill. The result identifies the durable child Session; message it with subagent_message, stop it with subagent_interrupt, and read it with session_inspect. Set \`mode: sync\` only when the next action depends on that subagent's initial result. When an asynchronous run settles, the runtime sends you a notice containing its outcome and any final assistant message.`,
+      tools: [toolName],
+      text: `Use ${toolName} asynchronously by default. Start independent delegations together in one assistant message and continue useful work while they run. This subagent lifecycle is not a generic background job; never pass its Session id to job_output, job_list, or job_kill. The result identifies the durable child Session; message it with subagent_message, stop it with subagent_interrupt, and read it with session_inspect. Set \`mode: sync\` only when the next action depends on that subagent's initial result. When an asynchronous run settles, the runtime sends you a notice containing its outcome and any final assistant message.`,
     })
   }
 
@@ -762,6 +773,16 @@ export function apply(ctx: Context, config: Config): void {
   if (config.enableChildProfileDefine === true) {
     profileToolDisposers.push(ctx.tools.register(defineTool({
       name: 'subagent_profile_define',
+      sdk: {
+        module: 'subagents.profiles', name: 'define',
+        guide: 'Define or replace a complete child profile. Omitted capability arrays inherit the grant; [] grants none. Pass the returned profileId as subagent_profile_id when launching.',
+        parameters: {
+          harness_id: 'Granted child harness ID. Defaults to the configured delegation provider.',
+          model_route_id: 'Granted model route ID. Defaults to the current parent route.',
+        },
+        relations: [{ to: 'subagent_profile_list', when: 'check the grant' }],
+        overview: 'For repeat delegations, define a reusable child profile or list available profiles and grants.',
+      },
       description: 'Define or replace one complete subagent profile in the current parent Agent\'s private in-memory namespace. Omitted capability arrays inherit the full grant shown by subagent_profile_list; [] grants none. The host rejects capabilities outside that grant. Pass the returned profileId to subagent.subagent_profile_id.',
       parameters: profileParameters(),
       output: {
@@ -781,6 +802,7 @@ export function apply(ctx: Context, config: Config): void {
   if (config.enableChildProfileList === true) {
     profileToolDisposers.push(ctx.tools.register(defineTool({
       name: 'subagent_profile_list',
+      sdk: { module: 'subagents.profiles', name: 'list' },
       description: 'Show the current parent Agent\'s available subagent profile grant and defined profile revisions. Profile definitions last for this live parent Agent; each started child durably retains its resolved immutable snapshot.',
       parameters: {},
       output: {

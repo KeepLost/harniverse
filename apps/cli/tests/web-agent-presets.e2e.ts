@@ -287,10 +287,10 @@ describe('the shipped Web composition', () => {
     }
   })
 
-  it('supplies both shipped presets, and only those, from the system root', async () => {
+  it('supplies the shipped presets, and only those, from the system root', async () => {
     const listed = await ctx.agentPresets.list()
 
-    expect(listed.map(preset => preset.id).sort()).toEqual(['acp', 'code', 'cordis', 'minimal', 'orchestrator', 'standard'])
+    expect(listed.map(preset => preset.id).sort()).toEqual(['acp', 'code', 'cordis', 'future', 'minimal', 'orchestrator', 'standard'])
     expect(listed.every(preset => preset.trust === 'system')).toBe(true)
     expect(ctx.agentPresets.defaultId).toBe('standard')
   })
@@ -338,8 +338,8 @@ describe('the shipped Web composition', () => {
         // The environment paragraph names this machine; match its stable opening.
         { name: 'environment:facts', text: expect.stringMatching(/^You are working on the machine /u) as string },
         { name: 'context:file-reference', text: '' },
-        { name: 'tool:bash', text: 'Check the [exit code: N] marker on every bash result; investigate failures before moving on. Omit optional arguments that do not change this call. On ordinary calls, omit both sandbox_permissions and justification; include them only for a denied command retried in a strictly wider mode with a non-empty reason.' },
         { name: 'ui:deliverable-file-references', text: 'When you successfully create or modify files, mention the primary outputs in your final response. To make those and any other changed-file references clickable in Web, format them as Markdown inline code using the exact file-tool path, or a basename when unique among the files changed in that turn.' },
+        { name: 'tool:bash', tools: ['bash'], text: 'Check the [exit code: N] marker on every bash result; investigate failures before moving on. Omit optional arguments that do not change this call. On ordinary calls, omit both sandbox_permissions and justification; include them only for a denied command retried in a strictly wider mode with a non-empty reason.' },
       ])
       expect(assembly.contexts).toEqual([
         // The checkout-root paragraph embeds this machine's absolute path, so

@@ -8,6 +8,8 @@
 
 ## 配置
 
+工具方案中的 `tools.terminal.send` 和 `tools.terminal.signal` 仅能操作发起方自己的终端会话。
+
 | 键 | 默认值 | 含义 |
 |---|---:|---|
 | `enableRunInBackground` | `true` | 公开并接受 `run_in_background`；设为 false 时，schema 会省略该字段，并拒绝强行传入未声明的参数 |

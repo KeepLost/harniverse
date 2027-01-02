@@ -320,6 +320,7 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
   ctx.systemPrompt.section({
     name: 'tool:grep',
     order: 104,
+    tools: ['grep'],
     text: 'Use the grep tool — not shell grep or rg — to search file contents. Use read on a matched file when you need surrounding context. If a matching line is truncated, read that path with its line number as offset; continue the same line with line_byte_offset when needed. '
       + 'Hidden files are searched; files the project ignores (.gitignore, .ignore) are skipped unless respectIgnore is false. '
       + 'A result headed "Search incomplete" was cut by the time budget and lists only what it found: it never proves that a match is absent.',
@@ -327,6 +328,12 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
 
   const tool = defineTool({
     name: 'grep',
+    sdk: {
+      module: 'files',
+      guide: 'Returns `{ matches: [{ path, lineNumber, line }], incomplete? }`. '
+        + 'Use it for every content search, never shell `grep` or `rg`. '
+        + `A matching line longer than ${GREP_MAX_LINE_BYTES} bytes is cut: read that path with \`offset: lineNumber\` and continue with \`line_byte_offset\`.`,
+    },
     description: 'Search file contents with a ripgrep regular expression. Returns matching lines with line numbers, grouped by file. '
       + 'Includes hidden files and skips files the project ignores (.gitignore, .ignore) unless respectIgnore is false. '
       + `Returns the first ${caps.maxMatches} matches inline; a capped result reports where the complete match list was saved. `

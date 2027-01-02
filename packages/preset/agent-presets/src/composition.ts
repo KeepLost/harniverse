@@ -45,6 +45,7 @@ const TOOLS_BY_PACKAGE: Readonly<Record<string, readonly string[]>> = {
   '@deepseek-ai/dsh-tool-skill': ['skill'],
   '@deepseek-ai/dsh-tool-str-replace-editor': ['str_replace_editor'],
   '@deepseek-ai/dsh-tool-subagent-control': ['subagent_interrupt', 'subagent_message'],
+  '@deepseek-ai/dsh-tool-terminal': ['terminal_close', 'terminal_list', 'terminal_open', 'terminal_read', 'terminal_send', 'terminal_signal'],
   '@deepseek-ai/dsh-tool-todo': ['todo_write'],
   '@deepseek-ai/dsh-tool-web': ['web_fetch', 'web_search'],
   '@deepseek-ai/dsh-tool-workflow': ['workflow'],
@@ -74,11 +75,107 @@ export interface PresetCompositionCatalog {
   readonly recipes: ReadonlyMap<string, PresetCompositionRecipe>
 }
 
-/** Parse one already-discovered healthy composition. */
-async function rowsOf(preset: AgentPreset): Promise<EntryOptions[]> {
+/** Parse one already-discovered healthy composition file. */
+async function ownRows(preset: AgentPreset): Promise<EntryOptions[]> {
   const parsed: unknown = load(await readFile(preset.path, 'utf8'), { schema: entryListSchema })
   if (!Array.isArray(parsed)) throw new TypeError(`agent-presets: preset "${preset.id}" composition is not a list`)
   return parsed as EntryOptions[]
+}
+
+/**
+ * The composition files one preset mounts, outermost first; one file without `extends`.
+ * @param preset - The preset whose files to list.
+ * @param roster - The discovered roster, for resolving the `extends` chain.
+ * @returns Absolute composition file paths, outermost first.
+ */
+export function compositionFiles(preset: AgentPreset, roster: readonly AgentPreset[]): string[] {
+  const files: string[] = []
+  for (let current = preset; ; current = baseOf(current, roster) as AgentPreset) {
+    files.push(current.path)
+    if (current.extends === undefined) break
+  }
+  return files.reverse()
+}
+
+/** Find a row by id at any group depth. */
+function findRow(rows: readonly EntryOptions[], id: string): EntryOptions | undefined {
+  for (const row of rows) {
+    if (row.id === id) return row
+    if (row.group && Array.isArray(row.config)) {
+      const nested = findRow(row.config as EntryOptions[], id)
+      if (nested !== undefined) return nested
+    }
+  }
+  return undefined
+}
+
+/** Replace a row by id at any group depth, in place. */
+function replaceRow(rows: EntryOptions[], replacement: EntryOptions): boolean {
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index]
+    /* v8 ignore next -- the loop is bounded by rows.length */
+    if (row === undefined) continue
+    if (row.id === replacement.id) {
+      rows[index] = { ...row, ...replacement }
+      return true
+    }
+    if (row.group && Array.isArray(row.config) && replaceRow(row.config as EntryOptions[], replacement)) return true
+  }
+  return false
+}
+
+/** The preset `preset` names with `extends`, when the roster holds it. */
+function baseOf(preset: AgentPreset, roster: readonly AgentPreset[]): AgentPreset | undefined {
+  return roster.find(candidate => candidate.id === preset.extends)
+}
+
+/**
+ * The rows one preset mounts: its own file, or its base's effective rows with
+ * its own rows overriding by id and appending otherwise.
+ */
+async function rowsOf(preset: AgentPreset, roster: readonly AgentPreset[]): Promise<EntryOptions[]> {
+  const own = await ownRows(preset)
+  const base = preset.extends === undefined ? undefined : roster.find(candidate => candidate.id === preset.extends)
+  if (base === undefined) return own
+  const rows = await rowsOf(base, roster)
+  for (const row of own) {
+    if (!replaceRow(rows, row)) rows.push(row)
+  }
+  return rows
+}
+
+/** One mounted composition: the file the Loader reads and the patches applied over it. */
+export interface CompositionSource {
+  readonly files: readonly string[]
+  readonly path: string
+  readonly patches: readonly PatchOptions[]
+}
+
+/**
+ * What one preset mounts. Without `extends` that is its own file; with it,
+ * the base's file plus one patch per own row — an override of the base row of
+ * that id, or an insert.
+ * @param preset - The preset to mount.
+ * @param roster - The discovered roster, for resolving the `extends` chain.
+ * @returns The file the Loader reads, every file on the chain, and the patches to apply over it.
+ */
+export async function compositionSource(preset: AgentPreset, roster: readonly AgentPreset[]): Promise<CompositionSource> {
+  const files = compositionFiles(preset, roster)
+  if (preset.extends === undefined) return { files, path: preset.path, patches: [] }
+  const base = roster.find(candidate => candidate.id === preset.extends)
+  /* v8 ignore next -- discovery marks a preset whose base is absent as broken, which never mounts */
+  if (base === undefined) throw new Error(`agent-presets: preset "${preset.id}" extends no preset "${preset.extends}"`)
+  const baseRows = await rowsOf(base, roster)
+  const patches: PatchOptions[] = []
+  for (const row of await ownRows(preset)) {
+    if (findRow(baseRows, row.id) !== undefined) {
+      const { id, ...overrides } = row
+      patches.push({ id, ...overrides })
+    } else {
+      patches.push({ insert: [row] })
+    }
+  }
+  return { files, path: files[0] as string, patches }
 }
 
 function kindOf(row: EntryOptions): CapabilityKind {
@@ -271,7 +368,7 @@ export async function compositionCatalog(
   targetProfile?: string,
 ): Promise<PresetCompositionCatalog> {
   const healthy = presets.filter(preset => preset.broken === undefined)
-  const parsed = await Promise.all(healthy.map(async preset => ({ preset, rows: await rowsOf(preset) })))
+  const parsed = await Promise.all(healthy.map(async preset => ({ preset, rows: await rowsOf(preset, healthy) })))
   const canonical = new Map<string, { row: EntryOptions; baseUrl: string }>()
   for (const { preset, rows } of parsed) {
     for (const row of rows) {

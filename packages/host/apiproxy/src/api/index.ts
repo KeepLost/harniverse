@@ -8,6 +8,7 @@ import type { SessionsApi } from './sessions.ts'
 import type { HostApi } from './host.ts'
 import type { WorkspaceApi } from './workspace.ts'
 import type { AgentPresetsApi } from './agent-presets.ts'
+import type { ToolsApi } from './tools.ts'
 import type { SkillsApi } from './skills.ts'
 import type { SubagentsApi } from './subagents.ts'
 import type { EventsApi } from './events.ts'
@@ -52,6 +53,7 @@ export interface ApiProxy {
   workspaceGit?: WorkspaceGitApi
   skills: SkillsApi
   agentPresets: AgentPresetsApi
+  tools: ToolsApi
   events: EventsApi
   goals: GoalsApi
   settings: SettingsApi
@@ -92,6 +94,7 @@ export type {
 } from './workspace-git.ts'
 export type { SkillsApi, SkillEntry } from './skills.ts'
 export type { AgentPresetsApi, AgentPresetEntry } from './agent-presets.ts'
+export type { ToolsApi } from './tools.ts'
 export type {
   BrowserStreamBinding, BrowserStreamFrame,
   EntityStreamFamily, EntityStreamOpenPayload, EventsApi, HoldStreamFrame, MuxFrame, HostFrame, QueuedInboxItem,

@@ -77,11 +77,18 @@ export function applyEditTool(ctx: Context, sandbox: FsSandboxController): void 
   ctx.systemPrompt.section({
     name: 'tool:edit',
     order: 102,
+    tools: ['edit'],
     text: 'Use the edit tool for targeted changes to existing text files. It replaces literal old_string with new_string; by default old_string must appear exactly once. If old_string appears multiple times, provide a more specific old_string or set replace_all to true. Read the file first (the default fs-observation-policy requires it), unless you just created or edited it in this session.',
   })
 
   ctx.tools.register(defineTool({
     name: 'edit',
+    sdk: {
+      module: 'files',
+      guide: 'Replaces `old_string` with `new_string` in an existing file and returns `{ path, before, after }`. '
+        + '`old_string` must appear exactly once unless `replace_all: true`. '
+        + 'The file must have been read in this session, unless you just created or edited it.',
+    },
     description: 'Edit an existing text file by replacing literal text.',
     parameters: {
       file_path: { type: 'string', required: true, description: 'Path to edit, resolved by the filesystem backend.' },

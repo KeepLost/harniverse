@@ -317,6 +317,12 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'hook_add',
+    sdk: {
+      module: 'hooks', name: 'add',
+      parameters: { name: 'Stable hook name unique within its scope.' },
+      guide: 'Install a shell command for future matching events. Defaults to this session (including child agents); workspace and global scopes affect other sessions. Requires supervision.',
+      overview: 'To react automatically to prompts, tool calls or stops, install a shell command at a lifecycle event and choose its scope.',
+    },
     description: 'Install a hook: a shell command that runs automatically at a lifecycle point and can gate, enrich, or '
       + 'observe the agent — for example, ask the user before every bash call, or log each web fetch. Scope selects where '
       + 'it lives: session (this conversation, inherited by subagents), workspace (every session in this repository), or '
@@ -380,6 +386,10 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'hook_remove',
+    sdk: {
+      module: 'hooks', name: 'remove', parameters: { name: 'Exact hook name within the selected scope.' },
+      guide: 'Remove a hook for future events. Defaults to this session. Requires supervision.',
+    },
     description: 'Remove one hook by the name hook_list shows, within one scope (default session). Takes effect from the '
       + 'next matching event; an already-running invocation is unaffected. Hooks can be removed only while the session is '
       + 'supervised.',
@@ -412,6 +422,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'hook_list',
+    sdk: { module: 'hooks', name: 'list' },
     description: "List every hook by scope — session (this conversation; 'changeable' reports whether the session is "
       + "supervised), workspace, and global. Names shaped like 'pre_tool#1' are hand-written file entries the tools did "
       + "not install. A workspace scope whose 'approved' is false does not run until the user approves it with /hooks approve.",

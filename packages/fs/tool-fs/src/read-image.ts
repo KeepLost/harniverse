@@ -230,6 +230,7 @@ function saveFailureDetail(error: AttachmentError, attachments: AttachmentStore,
 export function applyReadImageTool(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'read_image',
+    sdk: { module: 'files' },
     description: 'Read a PNG/JPEG/WebP/GIF file and return the image itself. '
       + 'A path without a file extension is accepted; the format is detected from the file content, so normalized attachment paths can be passed directly without copying or renaming. '
       + 'Requires the current model to accept image input.',

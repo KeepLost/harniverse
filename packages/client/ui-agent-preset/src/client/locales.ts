@@ -19,7 +19,13 @@ export type AgentPresetSettingsKey =
   | 'deleteTitle' | 'deleteDescription' | 'deleteConfirm' | 'deleting'
   | 'presetAcpName' | 'presetAcpDescription'
   | 'acpAgentChoice' | 'acpAgentClaude' | 'acpAgentCodex' | 'acpAgentGemini' | 'acpAgentAntigravity'
+  | 'presetFutureName' | 'presetFutureDescription'
+  | 'toolPlanChoice' | 'toolPlanDevelopment'
+  | 'toolPlanNeedsRuntime'
   | 'choiceTitlePrefix' | 'choiceBack' | 'choiceRecheck' | 'choiceUnavailablePrefix' | 'defaultNeedsChoice'
+  | 'planTitle' | 'planIntro' | 'planHeaderHint' | 'planRevision' | 'planRunning' | 'planChanges' | 'planHeaderChanges' | 'planHeaderSame'
+  | 'planRootModule' | 'planResetModule' | 'planExternal' | 'planMemberUnavailable' | 'planReach' | 'planReach_disabled' | 'planReach_demand'
+  | 'planReach_resident' | 'planReach_native' | 'planApply' | 'planApplying' | 'planConflict' | 'planNotAttached' | 'planNoPlan' | 'planUnavailable' | 'planLoadFailed'
 
 /** English copy. */
 export const en: Record<AgentPresetSettingsKey, string> = {
@@ -90,7 +96,14 @@ export const en: Record<AgentPresetSettingsKey, string> = {
   presetAcpDescription:
     'An external ACP agent takes every turn and Harniverse is only the frontend. '
     + 'A new session asks which agent to connect: Claude Code, Codex, Gemini CLI, or Antigravity.',
+  presetFutureName: 'Future mode',
+  presetFutureDescription:
+    'Standard mode with tools reached through a small SDK: the session starts on the Development tool plan, which you can '
+    + 'change member by member, and every program runs in a restricted guest.',
   acpAgentChoice: 'External agent',
+  toolPlanChoice: 'Tool plan',
+  toolPlanDevelopment: 'Development',
+  toolPlanNeedsRuntime: 'Needs a PTC runtime with a restricted evaluation unit; this host composes none.',
   acpAgentClaude:
     'Started through npx, which downloads the adapter at first start; signs in when the first prompt is refused, '
     + 'with a Claude subscription or an Anthropic API key.',
@@ -104,6 +117,44 @@ export const en: Record<AgentPresetSettingsKey, string> = {
   defaultNeedsChoice:
     'This mode asks one more question when a session starts, so it cannot be the default. '
     + 'Choose it on the new-session screen.',
+  planTitle: 'Tool plan',
+  planIntro: 'Which tools this session can reach, and how. Changes apply from the next request; a tool still running finishes first.',
+  planHeaderHint: 'The tool plan this session runs; open to adjust it',
+  planRevision: 'Revision {revision}',
+  planRunning: 'tools running',
+  planChanges: '{enabled} enabled, {disabled} disabled, {unavailable} unavailable.',
+  planHeaderChanges: 'The model sees a different tool header (+{kb} KB).',
+  planHeaderSame: 'The model sees the same tool header.',
+  planRootModule: 'Other tools',
+  planResetModule: 'Reset module',
+  planExternal: 'MCP',
+  planMemberUnavailable: 'Not installed',
+  planReach: 'how the session reaches this tool',
+  planReach_disabled: 'Off',
+  planReach_demand: 'On demand',
+  planReach_resident: 'Always listed',
+  planReach_native: 'Native · direct calls only',
+  planApply: 'Apply',
+  planApplying: 'Applying…',
+  planConflict: 'The plan changed since this draft was previewed. The committed plan is untouched.',
+  planNotAttached: 'This session is not active yet. Send a message to attach it; its plan can be adjusted from then on.',
+  planNoPlan: 'This session runs without a tool plan.',
+  planUnavailable: 'This host composes no tool registry, so no session has a tool plan.',
+  planLoadFailed: 'Could not read the tool plan.',
+}
+
+/** The display name of a template id: the shipped ones are localized, any other is its id. */
+/**
+ * Resolve the display name of a template id.
+ * @param id - the template id as the host records it.
+ * @param t - the translate function of this namespace.
+ * @returns the localized name of a shipped template, or the id of any other.
+ */
+export function toolPlanLabel(id: string, t: (key: AgentPresetSettingsKey) => string): string {
+  switch (id) {
+    case 'development': return t('toolPlanDevelopment')
+    default: return id
+  }
 }
 
 /** Simplified Chinese copy. */
@@ -164,6 +215,12 @@ export const zh: Record<AgentPresetSettingsKey, string> = {
   deleting: '正在删除…',
   presetAcpName: 'ACP 模式',
   presetAcpDescription: '由外部 ACP agent 担任主 agent，Harniverse 只作为前端。新建会话时选择要连接的 agent：Claude Code、Codex、Gemini CLI 或 Antigravity。',
+  toolPlanChoice: '工具方案',
+  toolPlanDevelopment: '开发',
+  toolPlanNeedsRuntime: '需要带受限执行单元的 PTC 运行时；本机未组合。',
+  presetFutureName: '未来模式',
+  presetFutureDescription:
+    '标准模式的 agent，工具通过一个小型 SDK 到达：会话从“开发”工具方案启动，可逐个成员调整，每个程序都在受限客户中运行。',
   acpAgentChoice: '外部 Agent',
   acpAgentClaude: '通过 npx 启动，首次启动时下载适配器；首个请求被拒绝时按提示登录，可用 Claude 订阅或 Anthropic API key。',
   acpAgentCodex: '通过 npx 启动，首次启动时下载适配器；用 ChatGPT 账号或 OpenAI API key 登录。',
@@ -174,6 +231,30 @@ export const zh: Record<AgentPresetSettingsKey, string> = {
   choiceRecheck: '重新检测',
   choiceUnavailablePrefix: '不可用：',
   defaultNeedsChoice: '该模式在新建会话时还需要你再做选择，不能设为默认。请在新会话界面选择它。',
+  planTitle: '工具方案',
+  planIntro: '本会话可以使用哪些工具、以何种方式使用。更改从下一次请求起生效；仍在运行的工具先执行完。',
+  planHeaderHint: '本会话运行的工具方案，点击调整',
+  planRevision: '修订 {revision}',
+  planRunning: '有工具在运行',
+  planChanges: '启用 {enabled} 个，停用 {disabled} 个，不可用 {unavailable} 个。',
+  planHeaderChanges: '模型看到的工具声明头会变化（+{kb} KB）。',
+  planHeaderSame: '模型看到的工具声明头不变。',
+  planRootModule: '其他工具',
+  planResetModule: '重置本模块',
+  planExternal: 'MCP',
+  planMemberUnavailable: '未安装',
+  planReach: '本会话使用此工具的方式',
+  planReach_disabled: '关闭',
+  planReach_demand: '按需',
+  planReach_resident: '始终列出',
+  planReach_native: 'Native · 仅直调',
+  planApply: '应用',
+  planApplying: '正在应用…',
+  planConflict: '方案在本次草稿预览之后发生了变化，已提交的方案未被改动。',
+  planNotAttached: '本会话尚未激活。发送一条消息后即可调整其工具方案。',
+  planNoPlan: '本会话没有工具方案。',
+  planUnavailable: '本主机没有组装工具注册表，没有会话带工具方案。',
+  planLoadFailed: '无法读取工具方案。',
 }
 
 /** Preset roster fields needed to resolve Web display copy. */
@@ -207,6 +288,7 @@ const BUILT_IN_PRESET_KEYS: Readonly<Partial<Record<string, PresetLocaleKeys>>> 
   minimal: { name: 'presetMinimalName', description: 'presetMinimalDescription' },
   cordis: { name: 'presetCordisName', description: 'presetCordisDescription' },
   acp: { name: 'presetAcpName', description: 'presetAcpDescription' },
+  future: { name: 'presetFutureName', description: 'presetFutureDescription' },
 }
 
 /** A shipped preset's creation choice, with the copy of each value it ships. */
@@ -215,6 +297,10 @@ interface ChoiceLocale {
   readonly title: AgentPresetSettingsKey
   /** How one shipped value is made usable, by value id. */
   readonly values: Readonly<Record<string, AgentPresetSettingsKey>>
+  /** The name of one shipped value, by value id; the preset's own words when absent. */
+  readonly labels?: Readonly<Record<string, AgentPresetSettingsKey>>
+  /** Why a shipped value is unavailable on this host, replacing the preset's words. */
+  readonly unavailable?: AgentPresetSettingsKey
 }
 
 const BUILT_IN_CHOICES: Readonly<Record<string, ChoiceLocale>> = {
@@ -226,6 +312,14 @@ const BUILT_IN_CHOICES: Readonly<Record<string, ChoiceLocale>> = {
       gemini: 'acpAgentGemini',
       antigravity: 'acpAgentAntigravity',
     },
+  },
+  'future/toolPlan': {
+    title: 'toolPlanChoice',
+    labels: {
+      development: 'toolPlanDevelopment',
+    },
+    values: {},
+    unavailable: 'toolPlanNeedsRuntime',
   },
 }
 
@@ -259,14 +353,30 @@ export interface ChoiceDisplaySource {
 export interface ChoiceValueDisplaySource {
   /** The value's id, which picks its shipped copy. */
   readonly id: string
+  /** The value's name, as the preset words it. */
+  readonly label: string
   /** How the value is made usable, as the preset words it. */
   readonly hint?: string
+  /** Why the value cannot start a session, as the host words it. */
+  readonly unavailableReason?: string
 }
 
 /** Display copy resolved for a creation choice. */
 export interface ChoiceDisplayText {
   /** Localized title of a shipped choice, else the preset's own words. */
   readonly title: string
+  /**
+   * The name of one value: localized for a shipped value, else the preset's own words.
+   * @param value - one value the choice offers.
+   * @returns the name.
+   */
+  labelOf: (value: ChoiceValueDisplaySource) => string
+  /**
+   * Why one value cannot start a session here: localized for a shipped choice, else the host's own reason.
+   * @param value - one unavailable value the choice offers.
+   * @returns the reason.
+   */
+  refusalOf: (value: ChoiceValueDisplaySource) => string
   /**
    * How one value is made usable: localized for a shipped value, else the
    * preset's own sentence.
@@ -293,6 +403,10 @@ export function choiceDisplayText(
   const locale = preset.trust === 'system' ? BUILT_IN_CHOICES[`${preset.id}/${choice.id}`] : undefined
   return {
     title: locale === undefined ? choice.label : t(locale.title),
+    labelOf: value => locale?.labels?.[value.id] === undefined ? value.label : t(locale.labels[value.id] as AgentPresetSettingsKey),
+    refusalOf: value => locale?.unavailable === undefined
+      ? `${t('choiceUnavailablePrefix')}${value.unavailableReason ?? ''}`
+      : t(locale.unavailable),
     hintOf: (value) => {
       const key = locale?.values[value.id]
       return key === undefined ? value.hint : t(key)

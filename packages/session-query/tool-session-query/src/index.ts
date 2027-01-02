@@ -82,11 +82,16 @@ export function apply(ctx: Context, config: Config): void {
   ctx.systemPrompt.section({
     name: 'tool:session-query',
     order: 113,
+    tools: ['session_search', 'session_inspect', 'session_message'],
     text: PROMPT_TEXT,
   })
 
   ctx.tools.register(defineTool({
     name: 'session_search',
+    sdk: {
+      module: 'sessions', name: 'search',
+      overview: 'For decisions in other conversations, search their history and inspect matching sessions.',
+    },
     description: 'Search session content and return each session\'s strongest matching event with seq and snippet. Write the query as plain words in any language: a session matches when its events hold any of them, sessions holding more of them rank first, and the words may sit in different events of that session. Pass exactly one session_ids entry ("current" names this session) to return every matching event in that session instead, the current session up to the previous step; with that one session, omit query to list events by type, sequence, or time. Pass title, or neither, to list sessions by current title, creation time, or activity window instead; parent_session_ids ["current"] lists the sessions whose direct parent is this one. Compacted turns stay searchable; CJK sub-words and camel-case identifier parts match.',
     parameters: toolInput.sessionSearchParameters,
     output: TEXT_OUTPUT,
@@ -97,6 +102,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'session_inspect',
+    sdk: { module: 'sessions', name: 'inspect' },
     description: 'Read one authorized session through a unified view: summary status, folded messages, raw history, one event, or lineage. Compacted turns are absent from the messages view — read history or lineage for them. A compaction summary read on its own renders as its text and the span it covers. Never resumes a cold session.',
     parameters: toolInput.sessionInspectParameters,
     output: TEXT_OUTPUT,

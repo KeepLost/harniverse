@@ -92,6 +92,9 @@ class StubEngine extends WorkflowEngine {
   }
 }
 
+/** Distinguishes sessions between setups: owned job ids count per session for the whole process. */
+let setups = 0
+
 async function setup(config?: { toolName?: string; maxResultChars?: number }, options: { jobs?: boolean } = {}) {
   const ctx = new Context()
   await ctx.plugin(SystemPrompt)
@@ -104,7 +107,7 @@ async function setup(config?: { toolName?: string; maxResultChars?: number }, op
   }
   await ctx.plugin(toolWorkflow, config ?? {})
   const engine = ctx.workflowEngine as StubEngine
-  const session = Session.create(SessionId('caller'))
+  const session = Session.create(SessionId(`caller-${++setups}`))
   const agentKey = {}
   const agentScope = createScope(ctx, agentKey)
   const parent = {
@@ -607,7 +610,7 @@ describe('dsh-tool-workflow', () => {
       })
       await ctx.plugin(WorkerThreadWorkflowEngine, { disposeGraceMs: 30 })
       await ctx.plugin(toolWorkflow, {})
-      const session = Session.create(SessionId('caller'))
+      const session = Session.create(SessionId(`caller-${++setups}`))
       const parent = { id: session.id, options: {}, session } as unknown as Agent
       const controller = new AbortController()
       const pending = execute(ctx, {

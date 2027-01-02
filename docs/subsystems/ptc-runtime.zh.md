@@ -26,6 +26,16 @@ interface PtcRunRequest {
    * becomes {@link PtcRunResult.value}.
    */
   program: string
+  /**
+   * Run inside a restricted evaluation unit: a fresh guest with only the
+   * declared bindings and `inspect`, no host globals, modules, files, network,
+   * or processes, and a deadline that includes binding and approval waits.
+   * `bootstrap` is trusted JavaScript the provider runs once in the guest
+   * before the program. A restricted run requires a numeric `timeoutMs` and
+   * ignores cwd, state, and sandbox policy; a provider without
+   * {@link PtcRuntime.supportsRestricted} rejects it rather than falling back.
+   */
+  restricted?: PtcRestrictedRun
   /** Discard the completion without JSON validation when true; omission preserves the completion value. */
   discardCompletion?: boolean
   /**
@@ -126,6 +136,14 @@ type PtcProgramFormat = 'function-body' | 'repl' | 'script'
 
 `programFormat` 区分异步函数体、REPL 语句与脚本。REPL 与 Script 程序接受顶层 `await`、声明和末尾表达式，不支持顶层 `return`。Node Script 提供方转换顶层 await 并等待完成值；其[声明限制](../../packages/ptc-runtime/ptc-runtime-node/README.md#known-limitations-and-deferred-work)适用于转换后的程序。`retainsState` 独立于源码语法报告是否保留内存。`stateOwner` 是标识可选保留内存的进程内对象身份；不同对象相互隔离。消费者在所有者结束时等待 `release(owner)`；清理失败时该调用拒绝。省略所有者时仅执行一次，无状态提供方忽略所有权。[持久 Node 提供方](../../packages/ptc-runtime/ptc-runtime-node/README.md#persistent-repl)定义重置和恢复行为；保留对象不会进入持久 Session 格式。
 
+## 受限 TypeScript 项目
+
+`PtcRestrictedRun.project` 选择经过类型检查的虚拟项目。`program` 提供 `main.ts`。`PtcProject.format` 可选 `function-body`（顶层 `return` 和 `await`）或 `module`（等待默认导出）。`files` 把相对 TypeScript 路径映射到源码。`checkOnly` 只检查，不运行初始化代码。[Node 提供方](../../packages/ptc-runtime/ptc-runtime-node/README.md)规定支持的标准库、导入路径和限制。
+
+`PtcRestrictedRun.roots` 为参与的各绑定全局对象关联一个 `PtcRestrictedRoot`。每个根提供环境声明 `declaration`，可选可信 `setup` 和 `onReference`。运行时仅在本次求值内记录查阅对象身份。所有根和模块共享本次授权。setup 和 bootstrap 只接受可信宿主代码；提交的源码放入项目。
+
+受限环境的 `inspect` 对已注册的值返回声明，对其他值返回原值。多个参数返回元组。声明公开 `kind`、`path` 和返回独立公开快照的 `to_json()`。仅展示已登记身份时能上报它的引用键。详见 [Node 展示规则](../../packages/ptc-runtime/ptc-runtime-node/README.md#restricted-programs)。
+
 ## 绑定：宿主函数作为程序全局变量
 
 每个 `PtcBindingNamespace` 成为一个异步可调用函数的全局对象；PTC 传入 `tools`。参数必须是无损 JSON；返回值还支持宿主签发的 `PtcImage` 值（带程序可读路径的已存图像，被选中检视时输出）与 `PtcInspectableValue` 值（未改动地检视时按宿主文本渲染的 JSON 对象或数组）。提供方强制各自的传输上限；seam 不设统一的绑定字节上限。可选错误类描述符创建程序可见的类型化拒绝，无需在运行时内点名消费方。绑定名是自有属性，因此 `__proto__` 不能遍历原型：
@@ -149,6 +167,21 @@ interface PtcBindingErrorClass {
    */
   memberNameProperty: string
 }
+```
+
+```ts type-equiv
+/**
+ * One host-side function exposed to the program as an async callable. The
+ * runtime bridges calls to it (possibly across a serialization boundary), so
+ * `args` must be lossless JSON; resolutions also support host-issued PtcImage
+ * and PtcInspectableValue values. An inspectable resolution delivers its JSON
+ * object or array to the program and uses its text only when that unchanged
+ * value is inspected directly. A runtime rejects a lossy or non-cloneable
+ * value with a descriptive error rather than corrupting the run. No seam-level
+ * byte cap applies to a binding resolution. A rejection of this function
+ * surfaces inside the program as a rejection of the corresponding call.
+ */
+type PtcBindingFunction = (args: unknown, signal?: AbortSignal) => Promise<PtcJsonValue>
 ```
 
 ```ts type-equiv
@@ -183,19 +216,6 @@ interface PtcBindingNamespace {
 type PtcJsonValue = null | boolean | number | string | PtcJsonValue[] | { [key: string]: PtcJsonValue }
 ```
 
-```ts type-equiv
-/**
- * One host-side function exposed to the program as an async callable. The
- * runtime bridges calls to it (possibly across a serialization boundary), so
- * `args` must be lossless JSON; resolutions also support host-issued PtcImage
- * and PtcInspectableValue values. An inspectable resolution delivers its JSON
- * object or array to the program and uses its text only when that unchanged
- * value is inspected directly. A runtime rejects a lossy or non-cloneable
- * value with a descriptive error rather than corrupting the run. No seam-level
- * byte cap applies to a binding resolution. A rejection of this function
- * surfaces inside the program as a rejection of the corresponding call.
- */type PtcBindingFunction = (args: unknown) => Promise<PtcJsonValue>
-```
 
 ## 捕获的输出与失败分类体系
 
@@ -272,7 +292,7 @@ abstract resolve(request: PtcRunRequest): PtcRunSpec
 abstract run(spec: PtcRunSpec): Promise<PtcRunResult>
 ```
 
-Source: [`packages/ptc-runtime/ptc-runtime/src/index.ts:116`](../../packages/ptc-runtime/ptc-runtime/src/index.ts)
+Source: [`packages/ptc-runtime/ptc-runtime/src/index.ts:119`](../../packages/ptc-runtime/ptc-runtime/src/index.ts)
 
 <a id="ptc-runtime-events"></a>
 
@@ -293,5 +313,5 @@ A previously usable retained environment is permanently closed to further runs. 
 'ptc-runtime/state-lost'(loss: { runtime: PtcRuntime; owner: object }): void
 ```
 
-Source: [`packages/ptc-runtime/ptc-runtime/src/index.ts:105`](../../packages/ptc-runtime/ptc-runtime/src/index.ts)
+Source: [`packages/ptc-runtime/ptc-runtime/src/index.ts:108`](../../packages/ptc-runtime/ptc-runtime/src/index.ts)
 <!-- END GENERATED cordis-surface -->

@@ -9,6 +9,10 @@ English | [中文](README.zh.md)
 
 ## Summary
 
+A restricted bootstrap may capture `__reference` to send opaque keys to `onReference`. The runtime removes the hook before evaluating the program.
+
+For multiple globals, supply `restricted.roots` with one unique matching binding name per root. Trusted `setup` calls `register(value, describe, keys?, data?, heading?)` to associate an object or function with a renderer, optional reference keys, public JSON data and a heading. Provide `kind` and `path` in `data` for a declaration with `to_json()`. Display sends keys to that root's `onReference` after the optional heading if both keys and a handler exist; otherwise it prints the description. Only checked [projects](../../../docs/subsystems/ptc-runtime.md#restricted-typescript-projects) consume each root's ambient `declaration`. Reading types has no execution or inspection effects.
+
 Use `dsh-ptc-runtime` to execute model programs against host-provided asynchronous functions. Requests return lossless JSON, ordered output fragments, or structured failures; rejected promises indicate caller misuse. Binding resolutions may also carry host-issued `PtcImage` values and `PtcInspectableValue` text, and a request may discard its completion instead of validating it. Providers isolate distinct state owners and declare whether source is an async function body, REPL statements, or a script. `retainsState` reports whether a provider retains memory for an explicit owner until release; it never restores that memory from a Session. Language and isolation descriptors identify syntax and execution substrate, not security guarantees.
 
 ## Table of Contents
@@ -81,6 +85,8 @@ The exhaustive semantics live in the [PTC runtime subsystem reference](../../../
 ### Vocabulary
 
 `PtcRunRequest` carries the program, host bindings, cancellation and optional execution choices. `PtcRunSpec` requires the resolved cwd and an explicit numeric or null deadline choice. `PtcBindingNamespace` declares program globals and optional typed rejection constructors. `PtcRunResult` separates output/value, failure and `PtcRunSandbox` facts; exact fields and provider obligations live in [`src/types.ts`](src/types.ts).
+
+`supportsRestricted` reports whether `run` accepts a `restricted` request: a program evaluated in a restricted unit with only the declared bindings and `inspect`, a numeric `timeoutMs`, and no cwd, state, or sandbox policy, with `bootstrap` as trusted JavaScript run once before the program. A provider without the unit rejects such a request and never falls back to general execution. In a restricted run a `PtcBindingFunction` receives the run's abort signal as its second argument, cancelled when the run stops.
 
 ### Portable identifiers
 

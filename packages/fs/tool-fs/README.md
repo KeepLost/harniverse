@@ -99,7 +99,7 @@ Fixed guidance cost per request while the plugin is active, even when a restrict
 
 #### KV Cache effect
 
-Prefix-stable while the plugin scope and guidance text are unchanged. Tool restrictions do not remove this section, but plugin activation or disposal may invalidate reuse from it.
+The prefix stays stable while the visible guidance and plugin scope are unchanged. Direct-call guidance for `apply_patch` appears between `glob` and `grep` when all three are visible, independent of plugin load order.
 
 ### Tool schemas
 

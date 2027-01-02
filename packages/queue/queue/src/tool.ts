@@ -27,6 +27,10 @@ export function apply(ctx: Context, _config: Config = {}): void {
   const queue: QueueService = ctx.queue
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'queue_topic',
+    sdk: {
+      module: 'pubsub', name: 'topic',
+      overview: 'For messages shared across sessions, manage topics, publish events, subscribe or read prior messages.',
+    },
     description: 'Manage and inspect message-queue topics. action=list returns every topic with live/archived counts, subscriber counts, and offset bounds. action=inspect takes either topic (all subscribers of one topic, with their cursors) or session (all topics one session subscribes to; "current" selects YOUR session). With both given, topic wins; with neither, YOUR session is inspected. action=delete silently removes a topic with all its messages and subscriptions — subscribers are NOT notified; publish a sentinel message first if they must learn of it.',
     parameters: {
       action: { type: 'string', required: true, enum: ['list', 'inspect', 'delete'], description: 'list topics, inspect the subscription relation (by topic or by session), or delete a topic.' },
@@ -66,6 +70,7 @@ export function apply(ctx: Context, _config: Config = {}): void {
 
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'queue_history',
+    sdk: { module: 'pubsub', name: 'history' },
     description: 'Read one message-queue topic\'s message history — the past-tense, cursor-free view. Covers live messages by default and forced-archived ones with includeArchived; it never touches any subscription cursor and needs no subscription.',
     parameters: {
       topic: { type: 'string', required: true, description: 'Topic name.' },
@@ -91,6 +96,11 @@ export function apply(ctx: Context, _config: Config = {}): void {
 
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'queue_subscription',
+    sdk: {
+      module: 'pubsub', name: 'subscription',
+      guide: 'Subscribe or unsubscribe this session. New messages wake idle subscribers. Missed or archived messages are never replayed.',
+      relations: [{ to: 'queue_history', when: 'read earlier messages' }, { to: 'queue_topic', when: 'inspect subscribers' }],
+    },
     description: 'Subscribe or unsubscribe YOUR session to/from an existing topic. Subscribing means every NEW message on that topic is injected into your context automatically (idle sessions wake to process it; archived messages are never delivered and missed messages stay missed). History before your subscription is NOT replayed — use queue_history for the past. This tool only ever changes YOUR session\'s relation; to view others\' subscriptions use queue_topic inspect.',
     parameters: {
       action: { type: 'string', required: true, enum: ['subscribe', 'unsubscribe'], description: 'Bind or dissolve YOUR session\'s subscription.' },
@@ -125,6 +135,7 @@ export function apply(ctx: Context, _config: Config = {}): void {
 
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'queue_publish',
+    sdk: { module: 'pubsub', name: 'publish' },
     description: 'Append one JSON object to a topic (created with defaults when absent) and fan it out to every subscriber. Returns the assigned offset. The payload reaches subscribed sessions as injected context; keep it within 256 KiB.',
     parameters: {
       topic: { type: 'string', required: true, description: 'Topic name.' },

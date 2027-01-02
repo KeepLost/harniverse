@@ -89,6 +89,10 @@ export function apply(ctx: Context, config: Config): void {
   const toolName = config.toolName ?? 'subagent_oar'
   ctx.tools.register(defineTool({
     name: toolName,
+    sdk: {
+      module: 'subagents', name: toolName === 'subagent_oar' ? 'external' : toolName,
+      overview: 'To delegate a self-contained task to a configured external agent, choose its runtime and provide full instructions.',
+    },
     description: 'Delegate a self-contained task to a configured external agent. Choose its runtime for each call. '
       + 'The child works in its own context and does not see this conversation, does not accept follow-up messages, '
       + 'and cannot outlive this call: the tool waits for the child\'s single turn and returns its final answer. '

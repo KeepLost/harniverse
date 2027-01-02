@@ -8,7 +8,7 @@
 
 import { symbols } from '@deepseek-ai/cordis'
 import { CallId, createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
-import type { ContentBlock, MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, MessageId, ToolSchema, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { PtcImage, PtcInspectableValue } from '@deepseek-ai/dsh-ptc-runtime'
 import type { PtcJsonValue, PtcOutput, PtcBindingFunction, PtcRunResult, PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
@@ -20,7 +20,9 @@ import type { EscalationApprover, SandboxExecutionPolicy } from '@deepseek-ai/ds
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool, parameterSchemaSpecToJsonSchema } from './schema.ts'
 import type { ParameterSchemaSpec } from './schema.ts'
-import { TOOL_ABORTED, TOOL_RUNTIME_SCHEDULER, ToolArgsError } from './index.ts'
+import { navigation } from './navigation.ts'
+import type { Disclosures } from './disclosures.ts'
+import { TOOL_ABORTED, TOOL_RUNTIME_SCHEDULER, ToolArgsError, ToolContextUnavailableError } from './index.ts'
 import type { CodeDispatchLog, ToolDefinition, ToolExecution, ToolExecutionFailure, ToolExecutionResult, ToolRuntime, ToolRunContext } from './index.ts'
 import type {} from './types.ts'
 
@@ -123,7 +125,7 @@ const RUN_CODE_CONTROLS = {
  * @param runtime - The loaded `ctx.ptcRuntime`.
  * @returns The advertised subset of {@link RUN_CODE_CONTROLS}.
  */
-function controlParameters(runtime: PtcRuntime): ParameterSchemaSpec {
+function controlParameters(runtime: PtcRuntime, restricted = false): ParameterSchemaSpec {
   return {
     ...runtime.timeout === undefined ? {} : {
       timeoutMs: {
@@ -131,10 +133,28 @@ function controlParameters(runtime: PtcRuntime): ParameterSchemaSpec {
         description: `Positive elapsed-time budget in milliseconds, including nested tool and approval waits. Default ${runtime.timeout.defaultMs}; capped at ${runtime.timeout.maxMs}. Zero does not disable the deadline.`,
       },
     },
-    ...runtime.sandboxMode === undefined ? {} : {
+    ...restricted || runtime.sandboxMode === undefined ? {} : {
       sandbox_permissions: RUN_CODE_CONTROLS.sandbox_permissions,
       justification: RUN_CODE_CONTROLS.justification,
     },
+  }
+}
+
+/**
+ * Describe the fresh function-body guest used by tool plans. It has a deadline
+ * but never accepts the general runtime's escalation controls.
+ * @param runtime - The mounted program runtime, if available.
+ * @returns The direct `run_code` contract for a session on a plan.
+ */
+export function restrictedSchema(runtime: PtcRuntime | undefined): ToolSchema {
+  return {
+    name: RUN_CODE_NAME,
+    description: 'Run an async TypeScript function body in a fresh environment. Use `await tools.<module>.<member>(args)` and `inspect(...values)` to show selected text or images. Call other top-level tools directly, outside the program.',
+    parameters: { ...parameterSchemaSpecToJsonSchema({
+      code: { type: 'string', required: true, description: 'Function body with erasable types. Top-level await and return work.' },
+      description: { type: 'string', required: true, description: 'Summarize the program in 5–10 words.' },
+      ...runtime === undefined ? {} : controlParameters(runtime, true),
+    }) },
   }
 }
 
@@ -258,7 +278,9 @@ export function retainedEnvironmentReminder(
     if (decision.kind !== 'enter') return decision
     const state = (agent as ProgramOwner)[retainedPrograms]?.get(RUN_CODE_NAME)
     const pending = state?.pending ?? agent.session.firstLiveSeq > 0
-    if (!pending || registry.get(RUN_CODE_NAME, agent) === undefined || peekRuntime()?.retainsState !== true) return decision
+    // A session on a tool plan runs every program in a fresh restricted guest, so it never has retained state to be reminded of.
+    const offersRetained = registry.get(RUN_CODE_NAME, agent) !== undefined && peekRuntime()?.retainsState === true
+    if (!pending || registry.selection(agent) !== undefined || !offersRetained) return decision
     const message = stateResetMessage(agent, RUN_CODE_NAME)
     retainedProgram(agent, RUN_CODE_NAME, true).proposed = message.id
     return { ...decision, messages: [...decision.messages, message] }
@@ -291,6 +313,7 @@ export interface RunCodeBridgeOptions {
    * service is composed, in which case a widening request fails closed.
    */
   peekApproval: () => EscalationApprover<Agent, CallId> | undefined
+  disclosures: (agent: Agent) => Disclosures
   /** The run's overlap cap for parallel-classified sub-calls (the registry passes its validated `maxParallelSubCalls`). */
   maxParallel: number
   /** Runs the contained `tools/code-dispatch-log` waterfall over one settled sub-dispatch (the registry's private invoker). */
@@ -427,10 +450,21 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
         throw new Error('invalid description: expected a non-empty string')
       }
       const runtime = requireRuntime()
+      // A session on a tool plan reaches its tools only through the SDK inside
+      // a restricted guest: no retained state, no sandbox escalation, and no
+      // fallback to general execution when the runtime has no such unit.
+      const planAgent = exec.agent
+      const restricted = planAgent !== undefined && registry.selection(planAgent) !== undefined
+      if (restricted && !runtime.supportsRestricted) {
+        throw new ToolContextUnavailableError('dsh-tools: this session runs on a tool plan, which needs a PTC runtime with a restricted evaluation unit (load @deepseek-ai/dsh-ptc-runtime-node)')
+      }
       // The schema omits a control without its runtime descriptor; reject it
       // before any pairing check, approval, or program runs.
-      if (runtime.sandboxMode === undefined && (args.sandbox_permissions !== undefined || args.justification !== undefined)) {
-        throw new ToolArgsError(['sandbox_permissions and justification are not available for this PTC runtime'])
+      const asksEscalation = args.sandbox_permissions !== undefined || args.justification !== undefined
+      if ((runtime.sandboxMode === undefined || restricted) && asksEscalation) {
+        throw new ToolArgsError([restricted
+          ? 'sandbox_permissions and justification are not available to a session on a tool plan: the program runs in a restricted guest with exactly the tools the session enables'
+          : 'sandbox_permissions and justification are not available for this PTC runtime'])
       }
       validateEscalationArgs(args.sandbox_permissions, args.justification)
       if (args.timeoutMs !== undefined && runtime.timeout === undefined) {
@@ -446,7 +480,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
       // escalation.
       let policy: SandboxExecutionPolicy | undefined
       let releaseExecutionMode: (() => void) | undefined
-      const sandboxPolicy = runtime.sandboxMode === undefined ? undefined : requireSandboxPolicy()
+      const sandboxPolicy = runtime.sandboxMode === undefined || restricted ? undefined : requireSandboxPolicy()
       if (sandboxPolicy !== undefined) {
         const session = exec.agent === undefined ? {} : { session: exec.agent.session }
         const standing = sandboxPolicy.resolve(session)
@@ -476,6 +510,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
       exec.signal.addEventListener('abort', onOuterAbort, { once: true })
 
       let dispatches = 0
+      const references = new Set<string>()
       // The per-run scheduler uses the registry's staged interface and follows
       // the same concurrency rules as the native loop. It also follows the
       // native loop's SEQUENCING: every ordered stage (the dispatch-start
@@ -621,6 +656,10 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
             | { kind: 'post-result' | 'final-result'; exec: ToolRunContext; result: ToolExecutionResult }
             | undefined
           const settle = (result: ToolExecutionResult): void => {
+            if (restricted && result.isError) {
+              const code = result.error.info?.code
+              if (code === 'DECLARATION_REQUIRED' || code === 'INVALID_ARGS') references.add(name)
+            }
             // The program gets its value NOW: the log-content listener (for
             // example, a spill backend) must never delay the binding or occupy
             // a dispatch slot. The event append is tracked side work; the run's
@@ -728,6 +767,8 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
         // only the binding name. Native content and internal error metadata
         // stay outside the program-facing failure contract.
         if (outcome.isError) throw new Error(outcome.message)
+        // Restricted SDK declarations describe the canonical JSON result, including image metadata.
+        if (restricted) return outcome.value
         // FIXME: Let image-producing tools declare their program result adaptation.
         const usesProgramImage = name === 'read_image'
         if (usesProgramImage) {
@@ -753,7 +794,9 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
       // restricted globals vanish) — the same view the SDK section declared,
       // so a program can bind exactly what its prompt promised; sub-dispatch
       // re-resolves per call through the same view (exec.agent threads down).
-      for (const schema of registry.schemas(exec.agent)) {
+      const entries = restricted ? registry.entries(planAgent) : undefined
+      const sdk = entries && navigation(entries)
+      for (const schema of entries?.map(entry => entry.definition) ?? registry.schemas(exec.agent)) {
         if (schema.name === RUN_CODE_NAME) continue
         Object.defineProperty(functions, schema.name, { enumerable: true, value: binding(schema.name) })
       }
@@ -763,7 +806,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
         try {
           // An escalated program runs in a separate temporary environment: it
           // neither reads nor writes the retained one's variables.
-          if (runtime.retainsState && exec.agent !== undefined && !escalated) {
+          if (!restricted && runtime.retainsState && exec.agent !== undefined && !escalated) {
             const agent = exec.agent
             const state = retainedProgram(agent, RUN_CODE_NAME, false)
             // Cordis can wrap service returns repeatedly; cleanup belongs to the original provider.
@@ -782,6 +825,9 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
             program: args.code,
             discardCompletion: true,
             ...(runtime.retainsState && exec.agent !== undefined && !escalated ? { stateOwner: exec.agent } : {}),
+            ...sdk !== undefined ? {
+              restricted: { roots: [{ global: 'tools', setup: sdk.setup, get declaration() { return sdk.declaration }, onReference: key => references.add(key) }] },
+            } : {},
             bindings: [{
               global: 'tools',
               functions,
@@ -789,7 +835,8 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
             }],
             signal: runController.signal,
             ...policy !== undefined ? { sandboxPolicy: policy } : {},
-            ...args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {},
+            ...args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs }
+              : restricted && runtime.timeout !== undefined ? { timeoutMs: runtime.timeout.defaultMs } : {},
           }))
         } finally {
           // Abort sub-dispatches and drain every in-flight dispatch before
@@ -803,6 +850,12 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
           }
         }
 
+        if (restricted && references.size) {
+          const current = registry.entries(planAgent)
+          const used = result.output.reduce((sum, block) => sum + (block.type === 'text' ? Buffer.byteLength(block.text) : 0), 0)
+          const docs = options.disclosures(planAgent).render(exec.callId, current, navigation(current), references, 48_000 - used)
+          if (docs) result = { ...result, output: [...result.output, { type: 'text', text: docs }] }
+        }
         const logs = result.output.flatMap(block => block.type === 'text' ? [block.text] : [])
         const hasImages = result.output.some(block => block.type === 'image')
         if (result.error) {

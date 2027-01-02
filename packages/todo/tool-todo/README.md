@@ -82,7 +82,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 #### What the model sees
 
-When enabled, an unfinished list causes a system-injected continuation at the natural turn-stopping boundary. The durable message remains user-role for protocol compatibility, but its source distinguishes it from a human request. It is queued for the next turn rather than steering another step in the current turn, and stops after the configured consecutive-turn cap. The message names itself a system reminder and says how to end the continuation: every item `completed` or `blocked`. A list already in that state receives none.
+When enabled, an unfinished list causes a system-injected continuation at the natural turn-stopping boundary. The durable message remains user-role for protocol compatibility, but its source distinguishes it from a human request. It is queued for the next turn rather than steering another step in the current turn, and stops after the configured consecutive-turn cap. The message names itself a system reminder and says how to end the continuation: every item `completed` or `blocked`. A list already in that state receives none. A session on a tool plan that disables `todo_write` is never auto-continued: it cannot act on the list, so an open list does not restart it, while the list stays readable.
 
 #### Token effect
 

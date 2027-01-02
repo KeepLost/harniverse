@@ -277,6 +277,53 @@ describe('tool-jobs setup', () => {
   })
 })
 
+describe('job references across registry lifetimes', () => {
+  it('rejects stale and foreign reads and stops before touching the current job', async () => {
+    const { ctx: previous } = await setup()
+    const old = producer({ owner: fakeAgent(previous, 'alpha') })
+    const saved = previous.jobs.start(old.spec)
+    old.settle({ status: 'completed' })
+    await previous.fiber.dispose()
+
+    const { ctx } = await setup()
+    const owner = fakeAgent(ctx, 'alpha')
+    const other = fakeAgent(ctx, 'beta')
+    const chunks = ['current marker', '']
+    const current = producer({ owner, tapOutput: () => chunks.shift() ?? '' })
+    const id = ctx.jobs.start(current.spec)
+    try {
+      for (const [caller, job_id, error] of [
+        [owner, saved, 'unknown job'],
+        [owner, 'bash-1', 'unknown job'],
+        [other, id, 'belongs to another session'],
+      ] as const) {
+        for (const name of ['job_output', 'job_kill']) {
+          const result = await call(ctx, name, { job_id }, caller)
+          expect.soft(result.isError).toBe(true)
+          expect.soft(text(result)).toContain(error)
+          expect.soft(result).not.toHaveProperty('value')
+        }
+      }
+      expect.soft(current.cancels).toEqual([])
+      expect.soft(chunks).toEqual(['current marker', ''])
+      expect.soft(ctx.jobs.get(id, owner)).toMatchObject({ status: 'running', reported: false })
+      expect(text(await call(ctx, 'job_list', {}, other))).toBe('(no background jobs)')
+      const listed = await call(ctx, 'job_list', {}, owner)
+      if (listed.isError) throw new Error(text(listed))
+      const [found] = listed.value as unknown as ToolTasks.PublicJobSnapshot[]
+      expect(found).toMatchObject({ id, status: 'running' })
+      const args = { job_id: found!.id }
+      expect(text(await call(ctx, 'job_output', args, owner))).toBe('current marker\n[status: running]')
+      expect(text(await call(ctx, 'job_output', args, owner))).toMatch(informativeEmptyRead)
+      expect(text(await call(ctx, 'job_kill', args, owner))).toBe(`requested cancellation of job ${id}`)
+      expect(current.cancels).toEqual([undefined])
+    } finally {
+      current.settle({ status: 'killed' })
+      await ctx.fiber.dispose()
+    }
+  })
+})
+
 describe('job_output', () => {
   it('reads a consuming delta with a trailing status line', async () => {
     const { ctx } = await setup()
@@ -820,7 +867,7 @@ describe('completion notices', () => {
   it('injects a notice into the owning agent when an unreported job settles', async () => {
     const { ctx } = await setup()
     const inject = vi.fn()
-    const owner = fakeAgent(ctx, 'sess-1', { inject })
+    const owner = fakeAgent(ctx, 'sess-notice', { inject })
     const p = producer({ owner, label: 'pnpm test' })
     ctx.jobs.start(p.spec)
 
@@ -845,7 +892,7 @@ describe('completion notices', () => {
   it('drops the producer detail of a bounded notice before its id and status', async () => {
     const { ctx } = await setup()
     const inject = vi.fn()
-    const owner = fakeAgent(ctx, 'sess-1', { inject })
+    const owner = fakeAgent(ctx, 'sess-bounded', { inject })
     const p = producer({
       owner,
       label: 'x'.repeat(1_000),
@@ -873,7 +920,7 @@ describe('completion notices', () => {
   it('suppresses the notice for a job the model already killed', async () => {
     const { ctx } = await setup()
     const inject = vi.fn()
-    const owner = fakeAgent(ctx, 'sess-1', { inject })
+    const owner = fakeAgent(ctx, 'sess-killed', { inject })
     const p = producer({ owner })
     ctx.jobs.start(p.spec)
 

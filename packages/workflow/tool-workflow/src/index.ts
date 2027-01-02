@@ -220,10 +220,17 @@ export function apply(ctx: Context, config: Config): void {
   ctx.systemPrompt.section({
     name: `tool:${toolName}`,
     order: 115,
+    tools: [toolName],
     text: `Use the ${toolName} tool ONLY when the user explicitly asks for a workflow, for a Ralph loop, or for large multi-agent orchestration; for one or two delegations, prefer plain subagent calls. A Ralph loop is one fresh \`agent()\` per round with the same objective, handing each round only the previous round's report, with the shared workspace as memory; tell each worker not to start a loop of its own.`,
   })
   ctx.tools.register(defineTool({
     name: toolName,
+    sdk: {
+      module: 'workflow', name: toolName === 'workflow' ? 'run' : toolName,
+      guide: DESCRIPTION.replaceAll('`job_output`', '`tools.jobs.output`').replaceAll('`job_kill`', '`tools.jobs.kill`'),
+      parameters: { run_in_background: 'Return the workflow job ID immediately instead of waiting for the script.' },
+      overview: 'For explicitly requested workflows or large multi-agent tasks, orchestrate workers with a script and collect their results.',
+    },
     description: DESCRIPTION,
     parameters: {
       script: {

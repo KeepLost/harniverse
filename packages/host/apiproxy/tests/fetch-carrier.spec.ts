@@ -9,6 +9,13 @@ import { RpcId } from '../src/api/rpc.ts'
 import { toFetchHandler } from '../src/fetch/handler.ts'
 import { AbstractApiClient, InProcessApiClient } from '../src/fetch/client.ts'
 
+/** One committed plan the fixture answers an apply with; its content is not this carrier's concern. */
+const PLAN_STUB = {
+  revision: 1, catalog: '', template: 'chat', templates: ['chat'], members: [], bytes: 0, headerChanged: false, running: false,
+} as const
+/** A draft the editor sends: the committed revision, the catalog it saw, and one member override. */
+const DRAFT = { template: 'chat', revision: 1, catalog: '', changeId: 'c1', overrides: [{ id: 'bash', mode: 'resident', native: false }] } as const
+
 /** Minimal in-memory ApiProxy: echoes rpcIds, scripts one frame per stream. */
 function fakeApi(overrides: Partial<{ muxFrames: MuxFrame[]; hostFrames: HostFrame[]; crashOn: string }> = {}): ApiProxy {
   const muxFrames = overrides.muxFrames ?? [{ type: 'session/subscribed', sessionId: 's1' as never, lastSeq: -1 }]
@@ -298,6 +305,16 @@ function fakeApi(overrides: Partial<{ muxFrames: MuxFrame[]; hostFrames: HostFra
         return Promise.resolve({ rpcId: request.rpcId, result: { ok: true as const, value } })
       },
     },
+    tools: {
+      plan: request => Promise.resolve({
+        rpcId: request.rpcId,
+        result: { ok: true as const, value: { sessionId: request.payload.sessionId, plan: null } },
+      }),
+      applyPlan: request => Promise.resolve({
+        rpcId: request.rpcId,
+        result: { ok: true as const, value: { sessionId: request.payload.sessionId, plan: PLAN_STUB } },
+      }),
+    },
     skills: {
       async list(request) {
         return { rpcId: request.rpcId, result: { ok: true, value: { skills: [{ name: 'commit-helper', description: 'Git commits' }] } } }
@@ -574,6 +591,15 @@ describe('unary round trip (handler ⇄ client, no network)', () => {
     expect((await c.agentPresets.remove({ agentPreset: 'mine' })).result).toEqual({ ok: true, value: {} })
     expect((await c.agentPresets.choices({ agentPreset: 'mine' })).result)
       .toEqual({ ok: true, value: { agentPreset: 'mine', trust: 'user', choices: [] } })
+  })
+
+  it('round-trips both tool plan methods', async () => {
+    const c = client()
+    // The editor reads one session's plan and commits a draft; each direction
+    // has its own schema, so a half-registered route fails here.
+    expect((await c.tools.plan({ sessionId: 's1' as never })).result).toEqual({ ok: true, value: { sessionId: 's1', plan: null } })
+    expect((await c.tools.applyPlan({ sessionId: 's1' as never, draft: DRAFT })).result)
+      .toEqual({ ok: true, value: { sessionId: 's1', plan: PLAN_STUB } })
   })
 
   it('round-trips the native picker without the default unary timeout', async () => {

@@ -23,6 +23,8 @@ import { AgentPresetSection } from '../src/client/AgentPresetSection.tsx'
 import type { AgentPresetSectionInjected } from '../src/client/AgentPresetSection.tsx'
 import { AgentPresetSeat } from '../src/client/AgentPresetSeat.tsx'
 import type { AgentPresetSeatInjected } from '../src/client/AgentPresetSeat.tsx'
+import { ToolPlanButton } from '../src/client/ToolPlanDialog.tsx'
+import type { ToolPlanInjected } from '../src/client/ToolPlanDialog.tsx'
 
 // The service reads its initial locale from the browser; these specs assert
 // the shipped Chinese copy, so they state the browser they assume.
@@ -38,6 +40,13 @@ const ROSTER_ONE = {
       hasDocument: true,
     },
   },
+}
+
+/** One committed plan the fixture host answers every plan call with. */
+const PLAN_VIEW = {
+  revision: 1, catalog: 'read@1', template: 'development', templates: ['development', 'chat'],
+  members: [{ id: 'read', name: 'read', module: 'files', provider: 'builtin', mode: 'resident', native: false, available: true, external: false }],
+  bytes: 1200, headerChanged: false, running: false,
 }
 
 /** The roster after this browser copied one preset of its own. */
@@ -117,6 +126,16 @@ async function bench() {
           result: { ok: true as const, value: { writable: true, hasDocument: true, namespaces: [] } },
         }),
         update: (payload: { patch: unknown }) => { calls.push(`settings:${JSON.stringify(payload.patch)}`); return Promise.resolve({ rpcId: 'r', result: { ok: true as const, value: {} } }) },
+      },
+      tools: {
+        plan: (payload: { draft?: unknown }) => {
+          calls.push(`plan:${payload.draft === undefined ? 'read' : 'preview'}`)
+          return Promise.resolve({ rpcId: 'r', result: { ok: true as const, value: { sessionId: 's1', plan: PLAN_VIEW } } })
+        },
+        applyPlan: () => {
+          calls.push('apply')
+          return Promise.resolve({ rpcId: 'r', result: { ok: true as const, value: { sessionId: 's1', plan: PLAN_VIEW } } })
+        },
       },
     },
   } as never
@@ -378,6 +397,50 @@ describe('ui-agent-preset apply', () => {
     expect(slots.entries('settings.section')).toHaveLength(0)
     expect(slots.entries('settings.nav.icon')).toHaveLength(0)
     conversation()
+  })
+
+  it('registers the tool plan editor beside the label and routes every action to one controller', async () => {
+    const { ctx, slots, calls } = await bench()
+    declareRoot(slots)
+    declareConversation(slots)
+    ctx.provide('conversation', {} as never)
+    ctx.provide('sessions', sessionsDouble({ byId: {} }) as never)
+    ctx.provide('workspaces', workspacesDouble() as never)
+    await ctx.plugin({ inject: [...inject, 'conversation', 'sessions', 'workspaces'], apply }).await()
+
+    const editor = slots.entries('conversation.session.header.actions')[1]!
+    expect(editor.component).toBe(ToolPlanButton)
+    expect(editor.options).toMatchObject({ id: 'tool-plan', order: -9 })
+    const face = (editor.inject as unknown as () => ToolPlanInjected)()
+    expect(face.hooks.toolPlan.getSnapshot().status).toBe('idle')
+    await face.open('s1')
+    expect(face.hooks.toolPlan.getSnapshot()).toMatchObject({ status: 'ready', sessionId: 's1', committed: PLAN_VIEW })
+    await face.setTemplate('chat')
+    await face.setMember('read', 'demand', false)
+    await face.resetModule('files')
+    expect(face.hooks.toolPlan.getSnapshot().overrides).toEqual([])
+    await face.setMember('read', 'demand', false)
+    await face.apply()
+    expect(face.hooks.toolPlan.getSnapshot()).toMatchObject({ overrides: [], committed: PLAN_VIEW })
+    await face.load()
+    expect(calls).toEqual(expect.arrayContaining(['plan:read', 'plan:preview', 'apply']))
+    face.close()
+    expect(face.hooks.toolPlan.getSnapshot().status).toBe('idle')
+  })
+
+  it('closes an open tool plan editor when the authenticated principal changes', async () => {
+    const { ctx, slots, movePrincipal } = await bench()
+    declareRoot(slots)
+    declareConversation(slots)
+    ctx.provide('conversation', {} as never)
+    ctx.provide('sessions', sessionsDouble({ byId: {} }) as never)
+    ctx.provide('workspaces', workspacesDouble() as never)
+    await ctx.plugin({ inject: [...inject, 'conversation', 'sessions', 'workspaces'], apply }).await()
+    const face = (slots.entries('conversation.session.header.actions')[1]!.inject as unknown as () => ToolPlanInjected)()
+    await face.open('s1')
+    expect(face.hooks.toolPlan.getSnapshot().status).toBe('ready')
+    movePrincipal()
+    expect(face.hooks.toolPlan.getSnapshot().status).toBe('idle')
   })
 
   it('moves the chip when the default changes on the settings surface', async () => {

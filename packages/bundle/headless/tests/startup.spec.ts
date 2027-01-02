@@ -61,6 +61,7 @@ export const apply = ctx => globalThis.__headlessStartupApply(ctx)
     '    model: !!js ctx.headlessStartup.model',
     '    permission: !!js ctx.headlessStartup.permission',
     '    timeoutMs: !!js ctx.headlessStartup.timeoutMs',
+    '    toolPlan: !!js ctx.headlessStartup.toolPlan',
     '- id: headless-startup',
     `  name: ${pathToFileURL(join(dir, 'startup.mjs')).href}`,
     '',
@@ -108,6 +109,26 @@ describe('headless command-line provider', () => {
     expect(task).toEqual({ operation: 'run', task: 'do it', model: 'nonsense///', permission: 'read-only', timeoutMs: 90_000 })
     expect(observed.runnerConfig).toMatchObject({ model: 'nonsense///', permission: 'read-only', timeoutMs: 90_000 })
     expect(observed.exits).toEqual([])
+  })
+
+  it('threads --tool-plan into the runner config, choosing among the shipped plan ids', async () => {
+    const { task, observed } = await bootStartup(['--tool-plan', 'development', 'do', 'it'])
+    expect(task).toEqual({ operation: 'run', task: 'do it', toolPlan: 'development' })
+    expect(observed.runnerConfig).toEqual({ operation: 'run', task: 'do it', toolPlan: 'development' })
+    expect(observed.exits).toEqual([])
+  })
+
+  it('names the shipped plans when --tool-plan is not one of them', async () => {
+    const { task, observed } = await bootStartup(['--tool-plan', 'everything', 'do', 'it'])
+    expect(observed.out).toContain('error: option \'--tool-plan <plan>\' argument \'everything\' is invalid. Allowed choices are development.')
+    expect(task).toBeUndefined()
+    expect(observed.exits).toEqual([1])
+  })
+
+  it('lists --tool-plan in its help', async () => {
+    const { observed } = await bootStartup(['--help'])
+    expect(observed.out).toContain('--tool-plan <plan>')
+    expect(observed.out).toContain('start the new session on a shipped tool plan')
   })
 
   it.each([

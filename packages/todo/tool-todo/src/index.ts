@@ -243,6 +243,9 @@ export function apply(ctx: Context, config: Config): void {
       }
     })
     ctx.on('agent/turn-stopping', ({ agent }) => {
+      // A session on a tool plan that disables todo_write cannot act on the
+      // list, so an open list never restarts it; the list stays readable.
+      if (ctx.tools.selection(agent) !== undefined && ctx.tools.get('todo_write', agent) === undefined) return
       const state = stateFor(agent)
       if (!state.initialized) {
         const latestTodo = agent.session.latestEvent(['todo/write'])
@@ -295,6 +298,12 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.tools.register(defineTool({
     name: TODO_WRITE_TOOL_NAME,
+    sdk: {
+      module: 'todo', name: 'write',
+      overview: 'For multi-step work, record a checklist and update item status as you go.',
+      guide: 'Replaces the whole task list and returns `{ todos, counts }`. Send the complete list on every call. '
+        + 'Use it for multi-step work: one item per step, `in_progress` while working on it, `completed` as soon as it is done.',
+    },
     description: describe(allowParallel, autoContinueIncomplete ? maxAutoContinueTurns : undefined),
     parameters: {
       todos: {

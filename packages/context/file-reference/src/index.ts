@@ -10,7 +10,7 @@ export type { ActiveAtToken } from './grammar.ts'
 export type { FileReferenceCandidate } from './types.ts'
 
 /** Stable model guidance paired with path-only references. */
-export const FILE_REFERENCE_PROMPT = 'Paths prefixed with @ are files explicitly referenced by the user. Use the read tool when their contents are needed; do not claim to have inspected a file before reading it.'
+export const FILE_REFERENCE_PROMPT = 'Paths prefixed with @ are files explicitly referenced by the user. Read such a file when its contents are needed; do not claim to have inspected a file before reading it.'
 
 declare module '@deepseek-ai/cordis' {
   interface Context { fileReferences: FileReferenceService }

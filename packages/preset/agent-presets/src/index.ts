@@ -42,6 +42,8 @@ import {
 import { PresetMountError, UnknownPresetError, type AgentPreset, type Config, type PresetRoot } from './preset.ts'
 import {
   compositionCatalog as readCompositionCatalog,
+  compositionFiles,
+  compositionSource,
   compositionPatches,
   type PresetCompositionCatalog,
 } from './composition.ts'
@@ -664,7 +666,7 @@ export class AgentPresets extends Service {
       // generation here, for this and later sessions. An unreadable stamp
       // serves the current generation — a mount must survive its file
       // disappearing, and failing the session over a stat would not.
-      const current = await compositionStamp(preset.path)
+      const current = await compositionStamps(preset, await this.list())
       if (current === undefined) return mounted
       const composition = await this.resolveComposition(preset)
       if (sameStamp(mounted.stamp, current) && mounted.composition === composition.signature) return mounted
@@ -687,15 +689,17 @@ export class AgentPresets extends Service {
         // Stamped before the file is read: an edit racing the mount makes the
         // stamp stale rather than silently current, so the next session
         // refreshes instead of trusting a composition older than its stamp.
-        const stamp = await compositionStamp(preset.path)
+        const roster = await this.list()
+        const stamp = await compositionStamps(preset, roster)
         if (stamp === undefined) {
-          throw new PresetMountError(preset.id, `composition file is unreadable: ${preset.path}`)
+          throw new PresetMountError(preset.id, `composition file is unreadable: ${compositionFiles(preset, roster).join(', ')}`)
         }
         const composition = await this.resolveComposition(preset)
         const generation = this.nextGeneration(preset.id)
         const runtimeEntries = composition.entries.map(runtimeEntry)
         composition.capture?.mount(scope.ctx, composition.entries)
-        await mountPreset(scope.ctx, preset, composition.patches, { generation, capabilities: runtimeEntries })
+        const source = await compositionSource(preset, roster)
+        await mountPreset(scope.ctx, preset, source, composition.patches, { generation, capabilities: runtimeEntries })
         this.selfCtx.get('capabilities')?.mountComposition(scope.ctx, composition.entries)
         this.settledKeys.set(key, preset.id)
         return { key, scope, stamp, composition: composition.signature, generation, capabilities: runtimeEntries }
@@ -754,6 +758,22 @@ export class AgentPresets extends Service {
         this.selfCtx.logger.warn('agent-presets/change listener threw', error)
       }
     }
+  }
+}
+
+/** The combined identity of every composition file a preset mounts; undefined when any is unreadable. */
+async function compositionStamps(preset: AgentPreset, roster: readonly AgentPreset[]): Promise<CompositionStamp | undefined> {
+  const files = compositionFiles(preset, roster)
+  const stamps = (await Promise.all(files.map(path => compositionStamp(path))))
+    .filter((stamp): stamp is CompositionStamp => stamp !== undefined)
+  // Discovery read every file on the chain moments earlier; one that no longer stats is a race, not a composition.
+  /* v8 ignore next 3 -- the window between list() and stat() cannot be staged */
+  if (stamps.length !== files.length) {
+    return undefined
+  }
+  return {
+    mtimeMs: Math.max(...stamps.map(stamp => stamp.mtimeMs)),
+    size: stamps.reduce((total, stamp) => total + stamp.size, 0),
   }
 }
 

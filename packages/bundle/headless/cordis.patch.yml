@@ -44,5 +44,6 @@
         model: !!js ctx.headlessStartup.model
         permission: !!js ctx.headlessStartup.permission
         timeoutMs: !!js ctx.headlessStartup.timeoutMs
+        toolPlan: !!js ctx.headlessStartup.toolPlan
         json: !!js ctx.headlessStartup.json
         progress: !!js ctx.headlessStartup.progress

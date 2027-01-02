@@ -156,11 +156,16 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.systemPrompt.section({
     name: 'tool:pty',
     order: 106,
+    tools: ['terminal_open', 'terminal_send', 'terminal_read', 'terminal_signal', 'terminal_close', 'terminal_list'],
     text: 'Use a terminal session only when work needs persistent terminal state or interactive stdin; prefer shell/read/write/edit for bounded one-shot operations. Track every terminal session id and close sessions that no longer matter. An inferred_idle or timeout result does not prove the foreground command exited.',
   })
 
   ctx.tools.register(defineTool({
     name: 'terminal_open',
+    sdk: {
+      module: 'terminal', name: 'open',
+      overview: 'For a persistent terminal, open a session, read its output and close it when done.',
+    },
     description: 'Create a persistent, owner-isolated terminal session from a registered backend type. Use this for shell or REPL state that must survive across tool calls.',
     parameters: {
       type: { type: 'string', required: true, description: 'Registered terminal backend type, usually "shell".' },
@@ -196,6 +201,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'terminal_send',
+    sdk: { module: 'terminal', name: 'send', overview: 'Exchange input with interactive processes.', guide: 'Submits Enter by default. Idle or timeout does not prove exit. Background sends return a job ID.' },
     description: 'Send text to a persistent terminal. By default Enter is submitted and the call waits for a prompt, stdin wait, output silence, timeout, or session exit.'
       + (enableRunInBackground ? ' Background mode returns a job id for job_output/job_kill.' : ''),
     parameters: {
@@ -295,6 +301,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'terminal_read',
+    sdk: { module: 'terminal', name: 'read' },
     description: 'Read a bounded page of retained output from a persistent terminal without sending input.',
     parameters: {
       sessionId: { type: 'string', required: true, description: 'Terminal session id.' },
@@ -328,6 +335,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'terminal_signal',
+    sdk: { module: 'terminal', name: 'signal', guide: 'Signal the foreground process group. Close the session to terminate the shell.' },
     description: 'Send an allowed signal to the current foreground process group of a persistent terminal.',
     parameters: {
       sessionId: { type: 'string', required: true, description: 'Terminal session id.' },
@@ -353,6 +361,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'terminal_close',
+    sdk: { module: 'terminal', name: 'close' },
     description: 'Close one persistent terminal and wait until its captured owned process tree is gone.',
     parameters: {
       sessionId: { type: 'string', required: true, description: 'Terminal session id.' },
@@ -384,6 +393,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'terminal_list',
+    sdk: { module: 'terminal', name: 'list' },
     description: 'List persistent terminal sessions owned by the current agent.',
     parameters: {},
     finalizeContent,

@@ -6,6 +6,8 @@
 
 ## 功能
 
+使用工具方案时，运行含 Host 代码的包每次都需明确批准。混合包还需遵守 Client 授权。禁用自身检查后停止注入插件引用。
+
 两组配对动词，外加三个只读检查工具。
 
 - `cordis_inspect_list`：Host 已知以及最新 Client 同步来的 Inspect Provider 目录，每项带平台、用途和只读方法；随后的 `cordis_inspect_query` 从这份结果里选 provider 和方法。

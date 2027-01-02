@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/system-prompt.md
-system-prompt.md: b5f740d9ddfc11f776764799d8df6b3a27668c4e
-system-prompt.zh.md: 421da85f5dc1eee4bc4fc595a58511b461d5cd1e
+system-prompt.md: 125679d7c9c9253e3460c34e1a58535b56f3d265
+system-prompt.zh.md: 0fef4d0aaad5dc5cbc9d243feef97aa8a0625192

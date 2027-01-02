@@ -4686,6 +4686,52 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the exact disposer that restores the deployment default.',
       },
       {
+        signature: 'presentPlans(templates: readonly ToolPlanTemplate[]): () => void',
+        description: 'Offer tool plan templates to every agent composed under the calling scope and project planned scopes into the `tools` SDK: the `tools:sdk` section and the `tools:sdk-navigation` runtime context render per scope. A session copies a template at import and thereafter runs on its own selection; until a selection exists, no tool of a planned scope is reachable. One declaration per scope; the nearest one on a scope chain wins.',
+        parameters: [{ name: 'templates', description: 'the templates to offer, copied at declaration.' }],
+        returns: 'the disposer that withdraws the declaration; existing selections keep gating.',
+        throws: ['from an unscoped context, for an empty list, or for duplicate ids.'],
+      },
+      {
+        signature: 'plans(scope?: ScopeKey): readonly ToolPlanTemplate[] | undefined',
+        description: 'Read the tool plan templates a scope chain offers.',
+        parameters: [{ name: 'scope', description: 'the viewing scope; omitted reads the global chain alone.' }],
+        returns: 'the nearest declared templates on the chain, or `undefined` where no composition declared any.',
+      },
+      {
+        signature: 'entries(agent: Agent): NavigationEntry[]',
+        description: 'The enabled, registered tools of one planned agent as the SDK presents them, in selection order. Direct-only members have no SDK binding.',
+        parameters: [{ name: 'agent', description: 'the agent whose selection to project.' }],
+        returns: 'one entry per enabled registered member; empty without a plan.',
+      },
+      {
+        signature: 'selection(agent: Agent): ToolPlanSelection | undefined',
+        description: 'Read the committed tool plan selection of one agent.',
+        parameters: [{ name: 'agent', description: 'the agent whose selection to read.' }],
+        returns: 'the selection, or `undefined` when the agent runs without a plan.',
+      },
+      {
+        signature: 'initializeToolPlan( agent: Agent, template?: string | { readonly copyFrom: Agent }, ): void',
+        description: 'Give an agent its session-owned selection before publication: restore the selection its log records, or copy a template into a fresh session. A restored selection is never re-appended and creation arguments never override it.',
+        parameters: [{ name: 'agent', description: 'the agent being set up, composed under a scope that declares templates.' }, { name: 'template', description: 'the template a fresh session copies; omitted takes the declared default. `{ copyFrom }` copies another agent\'s committed selection instead, so a child that inherits its parent\'s composition starts on the parent\'s tools.' }],
+        returns: 'Nothing; the selection is recorded in the session log and enforced from here on.',
+        throws: ['when the scope declares no templates, when a fresh session names no offered template, when the template needs a restricted runtime the deployment lacks, when the agent to copy from runs without a plan, or when the recorded event is unreadable.'],
+      },
+      {
+        signature: 'toolPlan(agent: Agent, draft?: ToolPlanDraft): ToolPlanView | undefined',
+        description: 'Preview a session\'s tool plan: the committed state, or what a draft would produce. Nothing is appended and nothing is enforced differently.',
+        parameters: [{ name: 'agent', description: 'the agent whose plan to read.' }, { name: 'draft', description: 'the proposed change; omitted reads the committed state.' }],
+        returns: 'the preview, or `undefined` when the agent runs without a plan.',
+        throws: ['when the draft names no offered template.'],
+      },
+      {
+        signature: 'applyToolPlan(agent: Agent, draft: ToolPlanDraft): ToolPlanView',
+        description: 'Commit a previewed draft as the session\'s next selection. The event is the record; calls prepared under the earlier revision or against a replaced registration are refused at dispatch. Retrying the committed draft returns the committed state without appending again.',
+        parameters: [{ name: 'agent', description: 'the agent whose selection changes.' }, { name: 'draft', description: 'the previewed change.' }],
+        returns: 'The committed state.',
+        throws: ['a conflict when the revision or the registered catalog moved, the change id was committed with other content, or the template is unknown.'],
+      },
+      {
         signature: 'presentWith(presenters: ToolPresenters): () => void',
         description: 'Present the tool calls no registered tool made under the calling scope through `presenters`: the calls an external agent\'s driver logs under a name this registry does not know. Nearest scope on the chain wins, and a registered tool\'s own presenters always outrank the fallback.\n\nOne declaration per scope: the driver of a preset declares it where that preset stands, and a row mounted at the deployment root declares it there. A fallback claims only calls no registered tool made, and a driver\'s presenter reads what that driver recorded, so another driver\'s calls draw as they did.',
         parameters: [{ name: 'presenters', description: 'the call-time and result-time presenters.' }],
@@ -5978,7 +6024,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AgentPreset',
-    declaration: 'export interface AgentPreset {\n    readonly id: string;\n    readonly trust: PresetTrust;\n    readonly path: string;\n    readonly name?: string;\n    readonly description?: string;\n    readonly order?: number;\n    readonly permissionPreset?: string;\n    readonly supervisionMode?: \'supervised\' | \'unsupervised\';\n    readonly broken?: string;\n}',
+    declaration: 'export interface AgentPreset {\n    readonly id: string;\n    readonly trust: PresetTrust;\n    readonly path: string;\n    readonly name?: string;\n    readonly description?: string;\n    readonly order?: number;\n    readonly permissionPreset?: string;\n    readonly supervisionMode?: \'supervised\' | \'unsupervised\';\n    readonly extends?: string;\n    readonly broken?: string;\n}',
   },
   {
     name: 'AgentPresetChoice',
@@ -6114,11 +6160,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AssembledContext',
-    declaration: 'export interface AssembledContext {\n    name: string;\n    text: string;\n    interpolate?: boolean;\n}',
+    declaration: 'export interface AssembledContext {\n    name: string;\n    tools?: readonly string[];\n    text: string;\n    interpolate?: boolean;\n}',
   },
   {
     name: 'AssembledSection',
-    declaration: 'export interface AssembledSection {\n    name: string;\n    text: string;\n    interpolate?: boolean;\n}',
+    declaration: 'export interface AssembledSection {\n    name: string;\n    tools?: readonly string[];\n    text: string;\n    interpolate?: boolean;\n}',
   },
   {
     name: 'AssistantMessage',
@@ -7961,6 +8007,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface MuxTiming {\n    muxRenewAfterMs: number;\n    reconnectMinMs: number;\n    reconnectMaxMs: number;\n}',
   },
   {
+    name: 'NavigationEntry',
+    declaration: 'export interface NavigationEntry {\n    readonly definition: ToolDefinition;\n    readonly module: string;\n    readonly resident: boolean;\n    readonly confined: boolean;\n}',
+  },
+  {
     name: 'Network',
     declaration: 'export interface Network {\n    readonly networkId: NetworkId;\n    readonly rootId: NetworkNodeId;\n    readonly hosts: readonly HostKey[];\n}',
   },
@@ -8534,7 +8584,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PromptContext',
-    declaration: 'export interface PromptContext {\n    readonly name: string;\n    readonly order: number;\n    readonly text: string | ((context: AssembleContext) => string);\n    readonly interpolate?: boolean;\n}',
+    declaration: 'export interface PromptContext {\n    readonly name: string;\n    readonly tools?: readonly string[];\n    readonly order: number;\n    readonly text: string | ((context: AssembleContext) => string);\n    readonly interpolate?: boolean;\n}',
   },
   {
     name: 'PromptOrigin',
@@ -8550,7 +8600,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PromptSection',
-    declaration: 'export interface PromptSection {\n    readonly name: string;\n    readonly order: number;\n    readonly text: string | ((context: AssembleContext) => string);\n    readonly interpolate?: boolean;\n    readonly complete?: boolean;\n}',
+    declaration: 'export interface PromptSection {\n    readonly name: string;\n    readonly tools?: readonly string[];\n    readonly order: number;\n    readonly text: string | ((context: AssembleContext) => string);\n    readonly interpolate?: boolean;\n    readonly complete?: boolean;\n}',
   },
   {
     name: 'ProviderRequestId',
@@ -8570,7 +8620,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PtcBindingFunction',
-    declaration: 'export type PtcBindingFunction = (args: unknown) => Promise<PtcJsonValue>;',
+    declaration: 'export type PtcBindingFunction = (args: unknown, signal?: AbortSignal) => Promise<PtcJsonValue>;',
   },
   {
     name: 'PtcBindingNamespace',
@@ -8589,12 +8639,24 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type PtcProgramFormat = \'function-body\' | \'repl\' | \'script\';',
   },
   {
+    name: 'PtcProject',
+    declaration: 'export interface PtcProject {\n    readonly format: \'function-body\' | \'module\';\n    readonly files?: Readonly<Record<string, string>>;\n    readonly checkOnly?: boolean;\n}',
+  },
+  {
+    name: 'PtcRestrictedRoot',
+    declaration: 'export interface PtcRestrictedRoot {\n    readonly global: string;\n    readonly declaration: string;\n    readonly setup?: string;\n    readonly onReference?: (key: string) => void;\n}',
+  },
+  {
+    name: 'PtcRestrictedRun',
+    declaration: 'export interface PtcRestrictedRun {\n    project?: PtcProject;\n    roots?: readonly PtcRestrictedRoot[];\n    bootstrap?: string;\n    onReference?: (key: string) => void;\n}',
+  },
+  {
     name: 'PtcRunFailure',
     declaration: 'export interface PtcRunFailure {\n    kind: \'exception\' | \'timeout\' | \'abort\' | \'worker-exit\' | \'invalid-output\' | \'output-limit\' | \'protocol\' | \'sandbox-unavailable\';\n    message: string;\n}',
   },
   {
     name: 'PtcRunRequest',
-    declaration: 'export interface PtcRunRequest {\n    program: string;\n    discardCompletion?: boolean;\n    stateOwner?: object;\n    bindings: PtcBindingNamespace[];\n    cwd?: string;\n    timeoutMs?: number | null;\n    sandboxPolicy?: SandboxExecutionPolicy;\n    signal?: AbortSignal;\n}',
+    declaration: 'export interface PtcRunRequest {\n    program: string;\n    restricted?: PtcRestrictedRun;\n    discardCompletion?: boolean;\n    stateOwner?: object;\n    bindings: PtcBindingNamespace[];\n    cwd?: string;\n    timeoutMs?: number | null;\n    sandboxPolicy?: SandboxExecutionPolicy;\n    signal?: AbortSignal;\n}',
   },
   {
     name: 'PtcRunResult',
@@ -8610,7 +8672,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PtcRuntime',
-    declaration: 'export abstract class PtcRuntime extends Service {\n    abstract readonly language: string;\n    abstract readonly isolation: string;\n    get programFormat(): PtcProgramFormat;\n    get retainsState(): boolean;\n    release(owner: object): Promise<void>;\n    get executionInstructions(): string;\n    get sandboxMode(): SandboxMode | undefined;\n    get timeout(): {\n        defaultMs: number;\n        maxMs: number;\n    } | undefined;\n    constructor(ctx: Context);\n    abstract resolve(request: PtcRunRequest): PtcRunSpec;\n    abstract run(spec: PtcRunSpec): Promise<PtcRunResult>;\n}',
+    declaration: 'export abstract class PtcRuntime extends Service {\n    abstract readonly language: string;\n    abstract readonly isolation: string;\n    get programFormat(): PtcProgramFormat;\n    get retainsState(): boolean;\n    get supportsRestricted(): boolean;\n    release(owner: object): Promise<void>;\n    get executionInstructions(): string;\n    get sandboxMode(): SandboxMode | undefined;\n    get timeout(): {\n        defaultMs: number;\n        maxMs: number;\n    } | undefined;\n    constructor(ctx: Context);\n    abstract resolve(request: PtcRunRequest): PtcRunSpec;\n    abstract run(spec: PtcRunSpec): Promise<PtcRunResult>;\n}',
   },
   {
     name: 'QuestionItem',
@@ -10298,7 +10360,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolDefinition',
-    declaration: 'export interface ToolDefinition extends ToolSchema {\n    readonly output: ToolOutputDefinition;\n    execute(args: unknown, exec: ToolRunContext): Promise<unknown>;\n    finalizeContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    timeoutMs?: number;\n    isConcurrencySafe?(args: unknown): boolean;\n    presentCall?(args: unknown): ToolCallView | undefined;\n    presentResult?(args: unknown, result: ToolResult): ToolResultView | undefined;\n}',
+    declaration: 'export interface ToolDefinition extends ToolSchema {\n    readonly output: ToolOutputDefinition;\n    execute(args: unknown, exec: ToolRunContext): Promise<unknown>;\n    finalizeContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    timeoutMs?: number;\n    readonly providerId?: string;\n    readonly operationId?: string;\n    readonly history?: \'rewrite\';\n    readonly sdk?: ToolNavigation;\n    isConcurrencySafe?(args: unknown): boolean;\n    presentCall?(args: unknown): ToolCallView | undefined;\n    presentResult?(args: unknown, result: ToolResult): ToolResultView | undefined;\n}',
   },
   {
     name: 'ToolDispatchExecution',
@@ -10345,12 +10407,52 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ToolGuard = (execution: Readonly<ToolExecution>) => string | undefined;',
   },
   {
+    name: 'ToolMemberMode',
+    declaration: 'export type ToolMemberMode = \'disabled\' | \'demand\' | \'resident\';',
+  },
+  {
     name: 'ToolMessageSource',
     declaration: 'export interface ToolMessageSource {\n    kind: \'tool\';\n    callId: CallId;\n}',
   },
   {
+    name: 'ToolNavigation',
+    declaration: 'export interface ToolNavigation {\n    readonly revision?: string;\n    readonly name?: string;\n    readonly parameters?: Readonly<Record<string, string>>;\n    readonly module?: string;\n    readonly overview?: string;\n    readonly guide?: string;\n    readonly relations?: readonly ToolNavigationRelation[];\n}',
+  },
+  {
+    name: 'ToolNavigationRelation',
+    declaration: 'export interface ToolNavigationRelation {\n    readonly to: string;\n    readonly when?: string;\n}',
+  },
+  {
     name: 'ToolOutputDefinition',
     declaration: 'export interface ToolOutputDefinition {\n    readonly schema: JsonSchemaNode;\n    render(args: unknown, value: JsonValue): ContentBlock[];\n    presentationMeta?(args: unknown, value: JsonValue): JsonValue;\n    usage?(args: unknown, value: JsonValue): ToolUsage | undefined;\n}',
+  },
+  {
+    name: 'ToolPlanDraft',
+    declaration: 'export interface ToolPlanDraft {\n    readonly template: string;\n    readonly revision: number;\n    readonly catalog: string;\n    readonly changeId: string;\n    readonly overrides: readonly ToolPlanOverride[];\n}',
+  },
+  {
+    name: 'ToolPlanMember',
+    declaration: 'export interface ToolPlanMember {\n    readonly name: string;\n    readonly mode: ToolMemberMode;\n    readonly native: boolean;\n}',
+  },
+  {
+    name: 'ToolPlanMemberView',
+    declaration: 'export interface ToolPlanMemberView {\n    readonly id: string;\n    readonly name: string;\n    readonly module: string;\n    readonly provider: string;\n    readonly mode: ToolMemberMode;\n    readonly native: boolean;\n    readonly available: boolean;\n    readonly external: boolean;\n}',
+  },
+  {
+    name: 'ToolPlanOverride',
+    declaration: 'export interface ToolPlanOverride {\n    readonly id: string;\n    readonly mode: ToolMemberMode;\n    readonly native: boolean;\n}',
+  },
+  {
+    name: 'ToolPlanSelection',
+    declaration: 'export interface ToolPlanSelection {\n    readonly revision: number;\n    readonly template: string;\n    readonly members: readonly ToolPlanMember[];\n}',
+  },
+  {
+    name: 'ToolPlanTemplate',
+    declaration: 'export interface ToolPlanTemplate {\n    readonly id: string;\n    readonly label?: string;\n    readonly default?: boolean;\n    readonly requiresRuntime?: boolean;\n    readonly resident?: readonly string[];\n    readonly demand?: readonly string[];\n    readonly native?: readonly string[];\n}',
+  },
+  {
+    name: 'ToolPlanView',
+    declaration: 'export interface ToolPlanView {\n    readonly revision: number;\n    readonly catalog: string;\n    readonly template: string;\n    readonly templates: readonly string[];\n    readonly members: readonly ToolPlanMemberView[];\n    readonly bytes: number;\n    readonly headerChanged: boolean;\n    readonly running: boolean;\n}',
   },
   {
     name: 'ToolPresentationMode',
@@ -10394,7 +10496,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolRuntime',
-    declaration: 'export class ToolRuntime extends Service {\n    static inject;\n    static Config: z<Config>;\n    readonly [TOOL_RUNTIME_SCHEDULER]: ToolRuntimeScheduler;\n    constructor(ctx: Context, config: Config = {});\n    presentAs(mode: ToolPresentationMode): () => void;\n    presentWith(presenters: ToolPresenters): () => void;\n    presenterFor(name: string, scope?: ScopeKey): ToolPresenters | undefined;\n    register(definition: ToolDefinition): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    guard(guard: ToolGuard): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    schemas(scope?: ScopeKey): ToolSchema[];\n    has(name: string, scope?: ScopeKey): boolean;\n    executionMode(exec: ToolExecutionInput): ToolExecutionMode;\n    async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>;\n}',
+    declaration: 'export class ToolRuntime extends Service {\n    static inject;\n    static Config: z<Config>;\n    readonly [TOOL_RUNTIME_SCHEDULER]: ToolRuntimeScheduler;\n    constructor(ctx: Context, config: Config = {});\n    presentAs(mode: ToolPresentationMode): () => void;\n    presentPlans(templates: readonly ToolPlanTemplate[]): () => void;\n    plans(scope?: ScopeKey): readonly ToolPlanTemplate[] | undefined;\n    entries(agent: Agent): NavigationEntry[];\n    selection(agent: Agent): ToolPlanSelection | undefined;\n    initializeToolPlan(agent: Agent, template?: string | {\n        readonly copyFrom: Agent;\n    }): void;\n    toolPlan(agent: Agent, draft?: ToolPlanDraft): ToolPlanView | undefined;\n    applyToolPlan(agent: Agent, draft: ToolPlanDraft): ToolPlanView;\n    presentWith(presenters: ToolPresenters): () => void;\n    presenterFor(name: string, scope?: ScopeKey): ToolPresenters | undefined;\n    register(definition: ToolDefinition): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    guard(guard: ToolGuard): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    schemas(scope?: ScopeKey): ToolSchema[];\n    has(name: string, scope?: ScopeKey): boolean;\n    executionMode(exec: ToolExecutionInput): ToolExecutionMode;\n    async execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>;\n}',
   },
   {
     name: 'ToolRuntimeScheduler',

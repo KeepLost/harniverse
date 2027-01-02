@@ -9,6 +9,8 @@ English | [中文](README.zh.md)
 
 ## Summary
 
+The worker counts UTF-8 output bytes and reports each bootstrap reference once through `onReference`, independently of printed output.
+
 Execute model-written TypeScript with host-provided async functions. The default `per-call` mode runs async function bodies in fresh Node processes; `vm-script` supports top-level await and optionally retains a context per Agent with `scriptPersistence`. Opt-in `persistent-in-memory` retains a REPL per Agent. All modes apply the selected file sandbox policy and return captured output fragments, lossless JSON, or structured failures. Programs select visible text and images through top-level `inspect(...values)`. Elapsed deadlines, output bounds and a V8 heap limit constrain execution. Unacknowledged stops and one-shot completion clean up the managed process range; unavailable confinement fails execution.
 
 ## Table of Contents
@@ -53,6 +55,7 @@ Configure the provider row after its required services are available:
 | `maxTimeoutMs` | `600,000` | Elapsed deadline ceiling applied by the resolver |
 | `maxOutputBytes` | `67,108,864` | Combined serialized output and completion or diagnostic budget |
 | `maxOldGenerationSizeMb` | `512` | V8 old-generation heap limit in MiB |
+| `checkRestrictedBodies` | `false` | Compile and type-check restricted function bodies before execution, including `run_code` on a tool plan |
 | `maxMessageBytes` | `134,217,728` | Limit for a control message, outstanding binding-argument bytes and queued control writes |
 | `maxPendingCalls` | `128` | Maximum simultaneous host binding calls |
 | `stopGraceMs` | `3,000` | Time to wait for cooperative stop acknowledgment before terminating the process |
@@ -122,6 +125,14 @@ Program parse errors and thrown exceptions are `exception`; deadline expiry is `
 The host owns policy, deadlines, binding lookup and process cleanup. The child owns program evaluation and binding proxies; model-written code is an untrusted peer even when its messages use the expected control descriptor.
 
 `createExecution()` resolves the configured syntax, type erasure, model guidance and process lifetime once when the provider loads. The provider handles admission and cancellation. One execution owner creates temporary processes or reuses an enabled state owner's process; both use `ProgramWorker` for launch, deadlines, binding dispatch and cleanup. The shared child loop selects `createProgramEvaluator()` from the evaluation data; async-function, REPL and Script implementations expose globals, evaluation and cleanup operations independently of process lifetime.
+
+### Restricted programs
+
+The Worker uses Acorn on stripped bodies and emitted modules. A standalone call through `inspect` or a local identifier bound to it displays its arguments; a standalone chain displays the final value. Assignments, function arguments and returns (including concise arrow bodies) stay silent. Use a block with an explicit `inspect(x)` statement inside a callback to display each value. Ordinary values keep their identity. Registered objects yield frozen declarations scoped to the evaluation. `inspect(inspect)` displays the public overloads. Other evaluators keep their own output rules.
+
+`restricted` creates a fresh QuickJS context per evaluation in a worker thread. The guest has declared bindings, `inspect` and the binding error class, with no host globals, host imports, timers or I/O. By default the Host strips an erasable async function body. `restrictedMemoryBytes` (256 MiB) and `restrictedStackBytes` (1 MiB) bound the guest, `maxOutputBytes` caps `inspect` text, and the numeric deadline includes compilation, bindings and approval waits. Omitting the deadline selects the configured default; `null` is refused. Abort, timeout and disposal terminate the thread. A successful thread can serve another fresh guest. The result carries `output` and a JSON completion as `value`.
+
+`restricted.project` explicitly selects a [checked entry](../../../docs/subsystems/ptc-runtime.md#restricted-typescript-projects), taking precedence over `checkRestrictedBodies`. The worker loads TypeScript on demand under its V8 heap limit and uses strict ES2022 types and supplied declarations. Up to 128 additional `.ts` files and 1 MiB total UTF-8 source, dependency names and declarations are accepted. Use letters, digits, underscores and hyphens in path segments and relative `.js` imports. Static and dynamic imports resolve only within the submitted sources. Diagnostics carry original locations; source maps locate guest exceptions when a mapped stack frame exists. A compile error prevents the whole evaluation. Runtime failures preserve any completed effects. Type checking costs time per project and cannot establish authorization.
 
 ### Launch and control
 

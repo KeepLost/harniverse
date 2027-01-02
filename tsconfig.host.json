@@ -16,6 +16,8 @@
     "apps/web/tests/chat-bridge-world.ts",
     "apps/web/tests/plugin-bootstrap-performance.e2e.ts",
     "apps/web/tests/default-model.e2e.ts",
+    "apps/web/tests/tool-guidance.e2e.ts",
+    "apps/web/tests/tool-plan.e2e.ts",
     "apps/web/tests/declared-reasoning.e2e.ts",
     "apps/web/tests/preparing-tool-row.e2e.ts",
     "apps/web/tests/support.ts",

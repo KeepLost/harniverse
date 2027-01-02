@@ -378,7 +378,7 @@ describe('shared connection registrar', () => {
   it('projects the shared inventory into its own registry and executes through the shared transport', async () => {
     const owner = await ctx.plugin(McpOwnerPlugin, ownerConfig('github', { enabled: false }))
     const registrar = await ctx.plugin(McpRegistrarPlugin, { serverId: 'github', serverName: 'srv' })
-    expect(ctx.tools.get('mcp__srv__add')).toBeDefined()
+    expect(ctx.tools.get('mcp__srv__add')).toMatchObject({ providerId: 'mcp:github', operationId: 'add' })
     const result = await ctx.tools.execute({
       signal: testToolSignal,
       callId: nextCallId(), name: 'mcp__srv__add', arguments: { a: 1, b: 2 },
@@ -394,13 +394,16 @@ describe('shared connection registrar', () => {
   it('resyncs when the inventory changes and when the owner swaps its handle', async () => {
     const owner = await ctx.plugin(McpOwnerPlugin, ownerConfig('github', { initialDelayMs: 1, maxDelayMs: 4, maxAttempts: 5 }))
     const registrar = await ctx.plugin(McpRegistrarPlugin, { serverId: 'github', serverName: 'srv' })
-    expect(ctx.tools.get('mcp__srv__add')).toBeDefined()
+    const stale = ctx.tools.get('mcp__srv__add')!
+    expect(stale).toBeDefined()
 
     // Inventory change through a reconnecting generation of the SAME handle.
     mockListTools.mockResolvedValue(listing('add', 'extra'))
     instances[0]!.onclose?.()
     await vi.waitFor(() => { expect(ctx.tools.get('mcp__srv__extra')).toBeDefined() })
     expect(instances.length).toBe(2)
+    await expect(stale.execute({}, { signal: testToolSignal } as never)).rejects.toThrow('stale')
+    expect(mockCallTool).not.toHaveBeenCalled()
 
     // Owner restart swaps the handle object; the registrar follows the new one.
     await owner.dispose()

@@ -142,7 +142,7 @@ function validatePwshArgs(args: PwshToolArgs, advertised: AdvertisedArgs): void 
 }
 /* jscpd:ignore-end */
 
-/* jscpd:ignore-start -- deliberate mirror of dsh-tool-bash's timeout description builders (pwsh-tool-and-executor Agent Note). */
+/* jscpd:ignore-start -- deliberate mirror of dsh-tool-bash's timeout description builders and SDK guide (pwsh Agent Note). */
 /**
  * The live timeout limits an executor reports, or `undefined` for a stand-in executor that carries no such member.
  * @param executor - the executor serving this tool's requests.
@@ -187,6 +187,36 @@ function timeoutGuidance(
     : 'Background execution is not available; long-running commands must finish within the timeout.'
   return bounds + expiry + background
 }
+
+/**
+ * How a program uses the shell tool: the results it branches on and the
+ * mistakes to avoid, for the SDK declaration of a session that reaches the
+ * tool through programs only.
+ * @param shellName - the platform shell the executor runs.
+ * @param backgroundEnabled - whether `run_in_background` is offered.
+ * @param limits - the foreground timeout bounds, when the executor declares them.
+ * @param promoteOnTimeout - whether an explicitly timed-out command continues as a job.
+ * @returns the guide shown beside the declaration.
+ */
+function pwshGuide(
+  shellName: string,
+  backgroundEnabled: boolean,
+  limits: ShellTimeoutLimits | undefined,
+  promoteOnTimeout: boolean,
+): string {
+  return `Runs one \`${shellName} -c\` command and returns \`{ kind: 'foreground', exitCode, timedOut, stdout: { text, truncated, spillPath? }, stderr }\`: `
+    + 'check `exitCode` before building on a result. Each call is a fresh shell, so pass `workdir` instead of `cd`. '
+    + 'Long output keeps its tail; if `truncated`, check `spillPath` for the rest. '
+    + (backgroundEnabled ? '`run_in_background: true` returns `{ kind: \'background\', jobId }` at once: collect that job with `tools.jobs.output` before the final answer. ' : '')
+    + (limits !== undefined
+      ? `Without \`timeoutMs\` a command is killed at ${limits.defaultMs} ms and reports \`timedOut: true\`; `
+        + (promoteOnTimeout
+          ? 'with an explicit `timeoutMs` an expired command keeps running and the result is `{ kind: \'timeout-background\', jobId }`. '
+          : 'with an explicit `timeoutMs` the limit is raised and an expired command is killed the same way. ')
+      : '')
+    + 'Send only the fields that change this call.'
+}
+
 /* jscpd:ignore-end */
 
 function pwshDescription(
@@ -351,6 +381,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.systemPrompt.section({
     name: 'tool:pwsh',
     order: 105,
+    tools: ['pwsh'],
     text: 'Non-zero exits are reported as `[exit code: N]` markers; investigate failures before moving on. '
       + 'On Windows a killed process settles as `[exit code: 1]` without a signal marker; treat a bare exit 1 after an interruption as a termination, not a command failure. '
       + 'Omit optional arguments that do not change this call.'
@@ -359,6 +390,16 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'pwsh',
+    sdk: {
+      module: 'shell',
+      overview: 'To run workspace commands, execute a shell and check its output and exit status.',
+      parameters: {
+        description: 'Summarize the command in 5–10 words.',
+        timeoutMs: 'Foreground time limit in milliseconds, capped by the configured maximum.',
+        run_in_background: 'Return a job ID immediately. No command timeout applies.',
+      },
+      guide: pwshGuide('pwsh', backgroundEnabled, timeoutLimits, promoteOnTimeout),
+    },
     description: pwshDescription(backgroundEnabled, escalationModes, timeoutLimits, promoteOnTimeout),
     /* jscpd:ignore-start -- deliberate mirror of dsh-tool-bash's parameter surface (pwsh-tool-and-executor Agent Note). */
     parameters: {

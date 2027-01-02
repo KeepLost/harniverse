@@ -582,7 +582,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
       await ctx.plugin(ToolCompaction)
     },
     note:
-      'The direct model call asks the configured compaction provider to condense one safe older prefix while retaining recent context. Nested transport dispatches are rejected.',
+      'The direct model call asks the configured compaction provider to condense older history while retaining recent context. Nested calls are rejected, including from programs on a tool plan.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-compaction-history',

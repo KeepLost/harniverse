@@ -530,6 +530,10 @@ function registerStrReplaceEditor(ctx: Context, config: ResolvedConfig): void {
   const policy = new MutationPolicy(ctx)
   ctx.tools.register(defineTool({
     name: 'str_replace_editor',
+    sdk: {
+      module: 'files', name: 'editor',
+      overview: 'For edits by exact text, inspect and modify files.',
+    },
     description: config.description,
     parameters: {
       command: {

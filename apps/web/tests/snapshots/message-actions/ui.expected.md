@@ -12,7 +12,7 @@
     - tab "Trajectory"
     - tab "Statistics"
     - tab "Capabilities"
-- text: "Use the read tool twice in one assistant message: read a.txt and b.txt. Then reply with the single word DONE and stop. 7/25 {{clock}}"
+- text: "Use the read tool twice in one assistant message: read a.txt and b.txt. Then reply with the single word DONE and stop. {{date}} {{clock}}"
 - button "Copy":
   - img
 - tooltip "Copy"
@@ -40,12 +40,12 @@
   - img
 - button "Branch into a new conversation" [disabled]:
   - img
-- text: Available only on the last message of a completed turn 7/25 {{clock}} Ran for {{duration}} TTFT {{duration}} {{throughput}} tok/s
+- text: Available only on the last message of a completed turn {{date}} {{clock}} Ran for {{duration}} TTFT {{duration}} {{throughput}} tok/s
 - button "Think Both files have been read. a.txt contains \"alpha\" and b.txt contains \"beta\". I'll now reply with DONE as instructed.":
   - img
   - img
   - text: Think Both files have been read. a.txt contains "alpha" and b.txt contains "beta". I'll now reply with DONE as instructed.
-- text: Stopped Now give the final answer. 7/25 {{clock}}
+- text: Stopped Now give the final answer. {{date}} {{clock}}
 - button "Copy":
   - img
 - paragraph: DONE
@@ -58,7 +58,7 @@
   - img
 - button "Branch into a new conversation":
   - img
-- text: 7/25 {{clock}} Ran for {{duration}}
+- text: {{date}} {{clock}} Ran for {{duration}}
 - textbox "Message the agent"
 - button "Commands":
   - img

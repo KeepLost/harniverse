@@ -68,6 +68,7 @@ import {
   agentPresetCopyRequestSchema, agentPresetListRequestSchema, agentPresetOpenDocumentRequestSchema,
   agentPresetChoicesRequestSchema, agentPresetReadRequestSchema, agentPresetRemoveRequestSchema,
 } from '../api/agent-presets.schema.ts'
+import { toolsApplyPlanRequestSchema, toolsPlanRequestSchema } from '../api/tools.schema.ts'
 import {
   goalCreateRequestSchema,
   goalEditRequestSchema,
@@ -212,6 +213,8 @@ const UNARY_ROUTES: UnaryRoutes = {
   'agentPreset.openDocument': { schema: agentPresetOpenDocumentRequestSchema, invoke: (api, r, signal) => api.agentPresets.openDocument(r, signal) },
   'agentPreset.remove': { schema: agentPresetRemoveRequestSchema, invoke: (api, r) => api.agentPresets.remove(r) },
   'agentPreset.choices': { schema: agentPresetChoicesRequestSchema, invoke: (api, r) => api.agentPresets.choices(r) },
+  'tools.plan': { schema: toolsPlanRequestSchema, invoke: (api, r) => api.tools.plan(r) },
+  'tools.applyPlan': { schema: toolsApplyPlanRequestSchema, invoke: (api, r) => api.tools.applyPlan(r) },
   'goal.create': { schema: goalCreateRequestSchema, invoke: (api, r) => api.goals.create(r) },
   'goal.edit': { schema: goalEditRequestSchema, invoke: (api, r) => api.goals.edit(r) },
   'goal.pause': { schema: goalPauseRequestSchema, invoke: (api, r) => api.goals.pause(r) },

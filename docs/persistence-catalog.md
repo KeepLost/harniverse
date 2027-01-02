@@ -1087,7 +1087,7 @@ Source: [`packages/core/session/src/types.ts:387`](../packages/core/session/src/
 'tool/code-dispatch': CodeDispatchEventData
 ```
 
-Source: [`packages/core/tools/src/types.ts:61`](../packages/core/tools/src/types.ts)
+Source: [`packages/core/tools/src/types.ts:65`](../packages/core/tools/src/types.ts)
 
 <a id="toolcode-dispatch-start--log-only"></a>
 
@@ -1110,7 +1110,7 @@ Source: [`packages/core/tools/src/types.ts:61`](../packages/core/tools/src/types
 'tool/code-dispatch-start': CodeDispatchStartEventData
 ```
 
-Source: [`packages/core/tools/src/types.ts:43`](../packages/core/tools/src/types.ts)
+Source: [`packages/core/tools/src/types.ts:47`](../packages/core/tools/src/types.ts)
 
 <a id="toolresult--surface"></a>
 
@@ -1202,6 +1202,41 @@ Source: [`packages/workflow/tool-workflow/src/types.ts:62`](../packages/workflow
 ```
 
 Source: [`packages/workflow/tool-workflow/src/types.ts:47`](../packages/workflow/tool-workflow/src/types.ts)
+
+### `tools/*`
+
+<a id="toolsdisclosures--log-only"></a>
+
+#### `tools/disclosures` — log-only
+
+```ts persistence-catalog
+/** Log-only snapshot of SDK contracts delivered in successful model requests. */
+'tools/disclosures': { versions: Record<string, string> }
+```
+
+Source: [`packages/core/tools/src/types.ts:80`](../packages/core/tools/src/types.ts)
+
+<a id="toolsplan--log-only"></a>
+
+#### `tools/plan` — log-only
+
+```ts persistence-catalog
+/**
+ * One session's tool plan as committed: the monotonic `revision`, the
+ * `template` the selection was copied from (informational after the copy),
+ * the `changeId` that produced it (an import is `import:<template>`), and
+ * every `members` setting — tool `name`, `mode` (`disabled`, `demand`, or
+ * `resident`), and whether `native` direct calls are accepted. The log is
+ * the authority: a resumed or forked session restores its latest event
+ * and never re-appends it, and a template edited later does not reach it.
+ * Log-only: `deriveMessages()` ignores it; what the model saw is
+ * reconstructable because the registry enforces the selection the event
+ * records. Sessions composed without tool plan templates record none.
+ */
+'tools/plan': ToolPlanEventData
+```
+
+Source: [`packages/core/tools/src/types.ts:78`](../packages/core/tools/src/types.ts)
 
 ### `turn/*`
 

@@ -65,6 +65,8 @@
     "@deepseek-ai/dsh-mcp-user-config": "workspace:^",
     "@deepseek-ai/dsh-model-policy": "workspace:^",
     "@deepseek-ai/dsh-native-command": "workspace:^",
+    "@deepseek-ai/dsh-ptc-runtime": "workspace:^",
+    "@deepseek-ai/dsh-scope": "workspace:^",
     "@deepseek-ai/dsh-session": "workspace:^",
     "@deepseek-ai/dsh-session-import": "workspace:^",
     "@deepseek-ai/dsh-session-persistence": "workspace:^",
@@ -101,6 +103,7 @@
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:^",
     "@deepseek-ai/dsh-agent-presets": "workspace:^",
+    "@deepseek-ai/dsh-agent-tool-presentation": "workspace:^",
     "@deepseek-ai/dsh-app-boot": "workspace:^",
     "@deepseek-ai/dsh-client-session-reading": "workspace:^",
     "@deepseek-ai/dsh-cordis-host-runner": "workspace:^",

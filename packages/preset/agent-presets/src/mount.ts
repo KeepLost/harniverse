@@ -22,6 +22,7 @@ import type { EntryChange, EntryTree } from '@deepseek-ai/cordis-plugin-loader'
 import type { CapabilityRuntimeEntry } from '@deepseek-ai/dsh-capabilities'
 import { scopeOf, scopeParentOf, type ScopeKey } from '@deepseek-ai/dsh-scope'
 import { PresetMountError, type AgentPreset } from './preset.ts'
+import type { CompositionSource } from './composition.ts'
 
 /** What one mounted subtree publishes about itself for the audit to read. */
 interface MountedTree {
@@ -353,6 +354,7 @@ function mountDetail(error: unknown): string {
  * the caller receives no disposer. A rejection leaves nothing mounted.
  * @param agentCtx - the agent's scope context, from the agent factory's `setup`.
  * @param preset - the resolved preset to compose the agent from.
+ * @param source - the composition file to mount and the patches its rows add over a base, if any.
  * @param patches - native Include patches for this immutable generation.
  * @param runtime - generation identity and assembly results exposed to readers.
  * @returns the verified standing mount record.
@@ -362,6 +364,7 @@ function mountDetail(error: unknown): string {
 export async function mountPreset(
   agentCtx: Context,
   preset: AgentPreset,
+  source: CompositionSource,
   patches: readonly PatchOptions[] = [],
   runtime?: { readonly generation: string; readonly capabilities: readonly CapabilityRuntimeEntry[] },
 ): Promise<PresetMount> {
@@ -373,8 +376,8 @@ export async function mountPreset(
     )
   }
   const config: Include.Config = {
-    path: pathToFileURL(preset.path).href,
-    ...patches.length === 0 ? {} : { patches: [...patches] },
+    path: pathToFileURL(source.path).href,
+    ...source.patches.length + patches.length === 0 ? {} : { patches: [...source.patches, ...patches] },
   }
   // Captured before the subtree exists: the standing scope context still
   // carries the host composition's base, which is inside the installed

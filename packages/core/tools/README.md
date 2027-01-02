@@ -31,6 +31,22 @@ tools:
 
 `SystemPrompt` — the registry automatically feeds its tool schemas into the system-prompt assembly via `ctx.systemPrompt.tools()`. The approval seam is consumed opportunistically instead (`ctx.get('approval')`, no static inject): a deployment without it keeps the ask→deny degrade, and the registry stays active either way.
 
+### Session tool plans and the `tools` SDK
+
+A composition may declare tool plan templates for its scope with `ctx.tools.presentPlans(templates)`; from then on every agent under that scope runs on a session-owned selection and nothing else is reachable for it. `initializeToolPlan(agent, template?)` gives an agent its selection before publication — the latest `tools/plan` event a resumed or forked session records, a copy of another agent's selection (`{ copyFrom }`), or a template copied into a fresh session — and refuses a template that enables tools when `ctx.ptcRuntime` has no restricted evaluation unit. The registry applies it on `agent/created` for an agent that got none, so a throw there vetoes publication. `selection(agent)` reads the committed selection, `toolPlan(agent, draft?)` previews the committed state or a draft without appending anything, `applyToolPlan(agent, draft)` commits a draft as a serial compare-and-set on the previewed revision and registered catalog (idempotent per `changeId`), and `entries(agent)` lists the enabled, registered tools for the SDK projection. A member is `disabled`, `demand` (reachable through the SDK), or `resident` (declared up front), with a `native` flag selecting direct calls only; a tool no template names is disabled.
+
+For an agent with a selection, `get`, `schemas`, and the assembly show only the enabled members plus `run_code`, and the request header carries `run_code` and the `native` members alone. A call is nested only when its `parent` is a token this registry minted for a still-running execution of the same agent. A nested call to a native member, a direct call to a non-native member, a call naming a disabled or absent tool, and a forged nested call resolve to `UNKNOWN_TOOL` before `tools/pre-execute`, approval, and guards. At dispatch the registry re-checks the registration generation and the selection revision a call was admitted against, so a call that waited through an approval is refused when the tool was rebound or the plan changed. Every registration gets a new generation; `ToolDefinition` carries optional `providerId` and `operationId` (the stable identity a member setting keys on — an MCP server reports `mcp:<server>` and its own tool name) and optional `sdk` navigation metadata. The `tools/plan` event is log-only and additive.
+
+Providers set `sdk.module` and `sdk.name`, defaulting to the root and the registered name. `overview` identifies when to use a module and what it achieves. `guide` describes the function and pitfalls, falling back to the tool description. `parameters` changes field descriptions only; the input and output schemas supply the types. `relations` links reachable members. Authorization, dispatch and persistence use registered names.
+
+`navigation(entries)` projects the enabled tools from one sorted catalog. The `tools` root initializer builds the SDK tree and registers identities for `inspect`. Its lazy ambient declaration uses the same signatures, including on-demand functions. Restricted calls return the declared JSON values, including image metadata. Type checking grants no access. The system section includes usage and resident in-process declarations. External modules and their resident declarations appear in runtime context with `interpolate: false`. Unreachable relations are omitted.
+
+The SDK section always documents `inspect` on plans with an active SDK. Before calling a function whose full signature has yet to reach the model, display its declaration with `inspect(fn)` or inspect its module and read the result in the next step. Names, stored declarations and printed JSON cannot establish disclosure. `const d = inspect(fn)` privately obtains a declaration. `inspect(d)` displays it. `d.to_json()` returns a fresh object with `kind`, `path`, `description`, effective input and output under `schema`, and optional `relations`. Module `members` contain direct functions and child module summaries. Each displayed signature consumes result budget; silent reads consume none.
+
+On a [tool plan](../../../.agents/notes/implemented/architecture/2026-12-31-session-tool-plans-and-restricted-ptc.md), `run_code` requires restricted evaluation with no retained state or sandbox escalation. The registry keeps tool-specific direct-call guidance only for reachable Native tools. SDK functions use their declaration and guide. An empty plan renders no SDK usage rule.
+
+`tools/disclosures` records delivered contract versions after successful requests. System residents, external snapshots and complete results referenced by the restricted bootstrap count. The version covers provider, operation, path, effective input and output and `sdk.revision`; bump the latter for default behavior changes. Missing declarations and invalid structures fail before approval with complete declarations within budget. Compaction, resume and same-contract reload preserve receipts. Authorization still applies to every call.
+
 ### Cancellation
 
 Cancellation is cooperative and quiescent. Every typed invocation supplies a caller-owned `AbortSignal`; tool bodies receive it as required readonly `exec.signal`, while only `tools/execute` wrappers may temporarily replace the required signal. The registry preserves caller cancellation through replacement and never races away from a started same-process promise. Cancellation before body invocation is `ABORTED_BEFORE_DISPATCH`; cancellation after invocation can replace only a successful outcome with `ABORTED`. A started body or a `tools/execute` wrapper that, after caller cancellation, throws the signal's reason or an `Error` named `AbortError` without `HarnessError` identity keeps that message and carries `ABORTED`, or `ABORTED_BEFORE_DISPATCH` when the body never started; a thrown reason object without a string `message`, such as an Agent cancellation cause, reports the canonical `tool call aborted` message, or `tool call aborted before dispatch` when the body never started. A denial, other wrapper failure, tool failure, post-policy failure, or timeout-owned `TOOL_TIMEOUT` remains more specific. A pre-aborted entry materializes and freezes arguments, then skips every policy and dispatch phase and publishes one result. Every async tool must observe or forward the signal and settle only after owned work stops. The [tool-cancellation Agent Note](../../../.agents/notes/implemented/architecture/2026-07-19-cooperative-tool-cancellation.md) owns the full contract and hard-termination limit.
@@ -177,6 +193,20 @@ Fixed per-request cost proportional to the visible definitions. PTC trades end-t
 #### KV Cache effect
 
 Prefix-stable while the PTC selection, generated SDK, transport schema, and visible tool set are unchanged. Mode or filter changes may invalidate reuse from the first changed prompt or schema token.
+
+### Session tool plans
+
+#### What the model sees
+
+The model calls `run_code` and Native tools directly. `tools:sdk` contains usage rules, resident declarations and a built-in module directory. `tools:sdk-navigation` carries only external modules and their resident declarations. `inspect` reveals on-demand functions. Programs may only append content. Tools that replace history must declare `history: 'rewrite'` and be direct-only or disabled. Restore projects enabled history tools from older selections as Native without rewriting the log.
+
+#### Token effect
+
+Proportional to the resident declarations and directory. A member with a guide reads the guide in place of the description, and the direct-call guidance about it is not sent at all.
+
+#### KV Cache effect
+
+Prefix-stable while the selection and the registered definitions are unchanged. A plan change or a re-registered tool invalidates reuse from the first changed declaration.
 
 ### Tool-call history and results
 

@@ -223,7 +223,6 @@ function AskingMenu({ asking, staged, choose, reask, cancelAsking, t, children }
   const choice = asking.choices[0]
   if (choice === undefined) return children
   const copy = choiceDisplayText(staged ?? { id: asking.presetId, trust: asking.trust }, choice, t)
-  const refused = (reason: string | undefined): string => `${t('choiceUnavailablePrefix')}${reason ?? ''}`
   const items: MenuEntry[] = [
     { type: 'label', id: 'asking-title', text: `${t('choiceTitlePrefix')}${copy.title}` },
     ...asking.error === null ? [] : [{ type: 'label' as const, id: 'asking-error', text: asking.error }],
@@ -231,9 +230,9 @@ function AskingMenu({ asking, staged, choose, reask, cancelAsking, t, children }
       id: value.id,
       label: (
         <span className={css.item}>
-          <span className={css.itemName}>{value.label}</span>
+          <span className={css.itemName}>{copy.labelOf(value)}</span>
           <span className={css.itemDesc}>
-            {value.available ? (copy.hintOf(value) ?? '') : refused(value.unavailableReason)}
+            {value.available ? (copy.hintOf(value) ?? '') : copy.refusalOf(value)}
           </span>
         </span>
       ),

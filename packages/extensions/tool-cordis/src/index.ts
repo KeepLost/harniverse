@@ -33,13 +33,19 @@ function requireAgent(exec: ToolExecution): Agent {
 
 /** Register the Cordis tools and explicit `@pluginId` context injection. */
 export function apply(ctx: Context): void {
-  ctx.systemPrompt.section({ name: 'tool:cordis', order: 115, text: CORDIS_SYSTEM_PROMPT })
+  ctx.systemPrompt.section({
+    name: 'tool:cordis',
+    order: 115,
+    tools: ['cordis_inspect_list', 'cordis_inspect_query', 'cordis_inspect_self', 'cordis_define', 'cordis_run', 'cordis_stop', 'cordis_undefine'],
+    text: CORDIS_SYSTEM_PROMPT,
+  })
   for (const provider of hostInspectProviders(ctx)) {
     ctx.effect(() => ctx.cordisInspect.share(provider), `tool-cordis: inspect ${provider.manifest.id}`)
   }
 
   ctx.tools.register(defineTool({
     name: 'cordis_inspect_list',
+    sdk: { module: 'cordis.inspect', name: 'list', overview: 'Discover runtime interfaces for Host and browser plugins and query their contracts.' },
     description:
       'List every Cordis Inspect Provider currently known to the Host, including local Host Providers and the latest '
       + 'manifests synchronized from the Client. Each entry includes its platform, purpose, read-only methods, and '
@@ -61,6 +67,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'cordis_inspect_query',
+    sdk: { module: 'cordis.inspect', name: 'query', guide: 'Use the platform, provider, method and input schema from list.' },
     description:
       'Run a read-only query explicitly declared by an Inspect Provider. platform, provider, and method must come '
       + 'from cordis_inspect_list, and input must satisfy that method\'s schema. Use this Tool before cordis_define '
@@ -100,6 +107,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'cordis_inspect_self',
+    sdk: { module: 'cordis.inspect', name: 'self', overview: 'Read your plugin versions, source and diagnostics.' },
     description:
       'Inspect dynamic Cordis objects owned by the current Session at increasing levels of detail. With no IDs, '
       + 'list only Plugin summaries. With pluginId alone, return version pointers, the state derived from the latest '
@@ -152,6 +160,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'cordis_define',
+    sdk: { module: 'cordis', name: 'define', overview: 'Extend the running application with temporary Host or browser plugins.', guide: 'Create an immutable package without activating it. Keep the pluginId and packageId for run.' },
     description:
       'Define an immutable Cordis Package. For a new Plugin, use kind:"new" and provide only a semantic prefix of '
       + '3–6 lowercase English letters; the Host returns the final pluginId and packageId. To modify an existing '
@@ -244,6 +253,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'cordis_run',
+    sdk: { module: 'cordis', name: 'run', guide: 'Activate a defined package. Host code requires approval. awaiting-approval and starting are pending; check inspect.self for the outcome.' },
     description:
       'Activate one exact Package of a dynamic Plugin. Use mode:"run" for the first activation or to restart '
       + 'currentPackageId. Any other Package while a current one exists, newer or earlier, takes mode:"update", '
@@ -294,6 +304,13 @@ export function apply(ctx: Context): void {
       const agent = requireAgent(exec)
       const pluginId = CordisDynamicPluginId(args.pluginId)
       const packageId = CordisDynamicPackageId(args.packageId)
+      if (ctx.tools.selection(agent) && ctx.dynamicCordisRunner.inspectPackage(agent, pluginId, packageId).code.host !== undefined) {
+        const approval = ctx.get('approval')
+        const outcome = await approval?.request({ agent, toolName: 'cordis_run', callId: exec.callId, signal: exec.signal,
+          reason: `Run Host JavaScript for dynamic plugin ${pluginId}, package ${packageId} (${args.mode}) in this session` })
+        if (outcome !== 'allowed-once') throw new Error('Host plugin execution requires explicit approval for this package.')
+        exec.signal.throwIfAborted()
+      }
       const receipt = await ctx.dynamicCordisRunner.run(agent, pluginId, packageId, args.mode, exec.signal)
       if (!receipt.ok) throw new Error(receipt.message)
       if (receipt.status !== 'running') {
@@ -334,6 +351,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'cordis_stop',
+    sdk: { module: 'cordis', name: 'stop', overview: 'Stop a plugin or permanently remove its versions.' },
     description:
       'Stop the current Run of a dynamic Plugin and cancel unfinished approval or activation requests. Retain the '
       + 'Plugin, every immutable Package, grants, currentPackageId, and nextPackageId so it can later run or update '
@@ -356,6 +374,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'cordis_undefine',
+    sdk: { module: 'cordis', name: 'undefine' },
     description:
       'Permanently remove a dynamic Plugin owned by the current Session. If it is running or awaiting approval, '
       + 'first stop it and cancel the request, then delete every Package, grant, and version pointer. After this '
@@ -387,6 +406,7 @@ export function apply(ctx: Context): void {
   ctx.on('agent/pre-step', async ({ agent, messages, signal }, next): Promise<PreStepDecision> => {
     const decision = await next()
     if (decision.kind === 'reject') return decision
+    if (!ctx.tools.get('cordis_inspect_self', agent)) return decision
     const ids = referencedPluginIds(messages)
     if (ids.length === 0) return decision
     signal.throwIfAborted()

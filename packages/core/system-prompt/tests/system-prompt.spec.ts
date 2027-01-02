@@ -122,6 +122,19 @@ describe('SystemPrompt', () => {
     expect(contributed(await ctx.systemPrompt.assemble())[0]!.text).toBe('call 2 for nobody')
   })
 
+  it('carries the tools a contribution names and resolves the guidance about one tool for a scope', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt)
+    ctx.systemPrompt.section({ name: 'a', order: 2, tools: ['read'], text: '  Read with care.  ' })
+    ctx.systemPrompt.section({ name: 'b', order: 1, tools: ['read', 'glob'], text: () => 'Files first.' })
+    ctx.systemPrompt.section({ name: 'c', order: 0, tools: ['glob'], text: '' })
+    ctx.systemPrompt.context({ name: 'k', order: 0, tools: ['glob'], text: 'Providers: none' })
+
+    const assembly = contributed(await ctx.systemPrompt.assemble())
+    expect(assembly.map(section => [section.name, section.tools])).toEqual([['c', ['glob']], ['b', ['read', 'glob']], ['a', ['read']]])
+    expect((await ctx.systemPrompt.assemble()).contexts.filter(entry => entry.name === 'k').map(entry => [entry.name, entry.tools])).toEqual([['k', ['glob']]])
+  })
+
   it('removes contributions when the contributing fiber is disposed (HMR safety)', async () => {
     const ctx = new Context()
     await ctx.plugin(SystemPrompt)

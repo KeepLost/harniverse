@@ -715,7 +715,7 @@ async standingCompositionRuntime(id?: string): Promise<{ readonly agentProfile: 
 
 Types: [CapabilityRuntimeEntry](capabilities.md) · [PresetCompositionCatalog](capabilities.md) · [ScopeKey](scope.md)
 
-Source: [`packages/preset/agent-presets/src/index.ts:98`](../../packages/preset/agent-presets/src/index.ts)
+Source: [`packages/preset/agent-presets/src/index.ts:100`](../../packages/preset/agent-presets/src/index.ts)
 
 <a id="ctxagents--agentregistry"></a>
 

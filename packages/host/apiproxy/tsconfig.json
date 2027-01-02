@@ -60,6 +60,12 @@
       "path": "../../core/tools"
     },
     {
+      "path": "../../core/scope"
+    },
+    {
+      "path": "../../ptc-runtime/ptc-runtime"
+    },
+    {
       "path": "../../credentials/credentials"
     },
     {
@@ -100,6 +106,9 @@
     },
     {
       "path": "../../preset/agent-presets"
+    },
+    {
+      "path": "../../core/agent-tool-presentation"
     },
     {
       "path": "../../runtime-diagnostics/invariants"

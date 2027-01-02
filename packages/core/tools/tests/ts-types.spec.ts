@@ -79,11 +79,49 @@ describe('jsonSchemaToTs', () => {
     }
     expect(jsonSchemaToTs({ oneOf: [] })).toBe('unknown')
     expect(jsonSchemaToTs({ type: 'object', properties: 7 })).toBe('unknown')
-    expect(jsonSchemaToTs({ type: 'object', properties: { bad: { $ref: 'x' } }, required: ['bad'] })).toBe('unknown')
+    expect(jsonSchemaToTs({ type: 'object', properties: { bad: { $ref: 'x' } }, required: ['bad'] }))
+      .toContain('bad: unknown /* see original schema #/properties/bad */;')
     expect(jsonSchemaToTs({ type: 'string', enum: [1, 2] })).toBe('unknown')
     expect(jsonSchemaToTs({ type: 'string', enum: [] })).toBe('unknown')
     expect(jsonSchemaToTs({ type: 'object', properties: { a: { type: 'string' } }, required: [7] })).toBe('unknown')
     expect(jsonSchemaToTs({ type: 'object', properties: { weird: 42 } })).toBe('unknown')
+  })
+
+  it.each(['http://json-schema.org/draft-07/schema#', 'https://json-schema.org/draft/2019-09/schema', 'https://json-schema.org/draft/2020-12/schema'])('preserves branches and field names under %s', ($schema) => {
+    const schema = {
+      $schema, $id: 'urn:tool', $comment: 'example', $defs: { opaque: {} }, type: 'object',
+      required: ['kind', '$schema', 'items'], additionalProperties: false,
+      properties: {
+        kind: { enum: ['receipt', 'dispatch'] },
+        $schema: { type: 'string', readOnly: true },
+        items: { type: 'array', items: { anyOf: [
+          { type: 'object', properties: { tag: { const: 'a' } }, required: ['tag'], additionalProperties: false },
+          { type: ['number', 'null'] },
+        ] } },
+        'a*/b': { $ref: 'https://invalid.example/schema' },
+        extra: { oneOf: [{ type: 'string' }, { allOf: [{}] }] },
+      },
+    }
+    const original = structuredClone(schema)
+    expect(jsonSchemaToTs(schema)).toEqual([
+      '{', '  kind: "receipt" | "dispatch";', '  $schema: string;',
+      '  items: ({', '    tag: "a";', '  } | number | null)[];',
+      '  "a*/b"?: unknown /* see original schema #/properties/a*~1b */;',
+      '  extra?: string | unknown /* see original schema #/properties/extra/oneOf/1 */;', '}',
+    ].join('\n'))
+    expect(schema).toEqual(original)
+  })
+
+  it('marks unknown dialects and unsafe combinations locally without guessing types', () => {
+    expect(jsonSchemaToTs({ $schema: 'https://example.org/custom', type: 'object' })).toBe('unknown /* see original schema # */')
+    expect(jsonSchemaToTs({ type: 'array', items: { $ref: '#/$defs/opaque' } })).toBe('unknown /* see original schema #/items */[]')
+    expect(jsonSchemaToTs({ type: 'string', anyOf: [{ type: 'number' }, { type: 'string' }] })).toBe('unknown /* see original schema # */')
+    expect(jsonSchemaToTs({ type: 'object', properties: { x: { type: 'number', minimum: 0 } } })).toContain('x?: unknown /* see original schema #/properties/x */;')
+    expect(jsonSchemaToTs({ enum: [true, 5, null] })).toBe('true | 5 | null')
+    expect(jsonSchemaToTs({ const: {} })).toBe('unknown')
+    const cycle: Record<string, unknown> = { type: 'array' }
+    cycle.items = cycle
+    expect(jsonSchemaToTs(cycle)).toBe('unknown')
   })
 
   it('escapes a comment-closer inside a description so the generated JSDoc cannot end early', () => {
@@ -240,5 +278,21 @@ describe('projectBindingSchema', () => {
       description: 'Run a shell command.',
       parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
     })
+  })
+})
+
+describe('jsonSchemaToTs display edges', () => {
+  it('renders literals without a type and rejects what does not read back', () => {
+    expect(jsonSchemaToTs({ type: 'object', properties: { a: { const: 5 }, b: { enum: ['x', 'y'] }, c: {} } }))
+      .toBe('{\n  a?: 5;\n  b?: "x" | "y";\n  c?: JsonValue;\n} & Record<string, JsonValue>')
+    expect(jsonSchemaToTs({ type: 'object' })).toBe('Record<string, JsonValue>')
+    expect(jsonSchemaToTs({ type: 5 })).toBe('unknown')
+    expect(jsonSchemaToTs({ type: ['string', 'string'], enum: ['a'] })).toBe('unknown /* see original schema # */')
+    expect(jsonSchemaToTs({ type: 'object', properties: { a: { type: 'object', const: 1 } } }))
+      .toContain('a?: unknown /* see original schema #/properties/a */;')
+    expect(jsonSchemaToTs({ type: 'array', items: 7 })).toBe('unknown')
+    expect(jsonSchemaToTs({ type: 'integerx' })).toBe('unknown')
+    expect(jsonSchemaToTs({ type: 'object', properties: { a: { type: 'string' } }, additionalProperties: 'yes' })).toBe('unknown')
+    expect(jsonSchemaToTs({ $schema: 7 })).toBe('unknown')
   })
 })

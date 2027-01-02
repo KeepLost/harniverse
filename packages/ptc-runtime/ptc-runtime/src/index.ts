@@ -15,6 +15,9 @@ export type {
   PtcJsonValue,
   PtcOutput,
   PtcProgramFormat,
+  PtcProject,
+  PtcRestrictedRoot,
+  PtcRestrictedRun,
   PtcRunFailure,
   PtcRunRequest,
   PtcRunResult,
@@ -136,6 +139,8 @@ export abstract class PtcRuntime extends Service {
 
   /** Whether this provider retains program memory across runs for the same stateOwner. */
   get retainsState(): boolean { return false }
+  /** Whether `run` accepts a `restricted` request; a provider without it rejects one instead of falling back to general execution. */
+  get supportsRestricted(): boolean { return false }
 
   /**
    * Emit state loss with this provider's identity, including when called through a Cordis service proxy.
@@ -184,3 +189,12 @@ export abstract class PtcRuntime extends Service {
 }
 
 export default PtcRuntime
+
+/** Shared by the restricted type environment, resident documentation and self-inspection. */
+export const INSPECT_SIGNATURES = [
+  'inspect<T>(value: T): Inspected<T>',
+  'inspect<T extends unknown[]>(...values: T): { [K in keyof T]: Inspected<T[K]> }',
+] as const
+
+/** Public behavior of the synchronous restricted built-in. */
+export const INSPECT_DESCRIPTION = 'Inside `run_code`, inspect is synchronous. Inspected<T> is a FunctionDeclaration for registered functions (including inspect), a ModuleDeclaration for modules, and T itself for declarations and other values. A standalone `inspect(...)` statement displays the results. Assign the result to keep it private. A standalone chain displays only its final value.'

@@ -204,11 +204,16 @@ export function apply(ctx: Context, config: Config): void {
   ctx.systemPrompt.section({
     name: 'tool:goal',
     order: 114,
+    tools: ['create_goal', 'get_goal', 'update_goal'],
     text: guidance(resolved.blockedAfterConsecutiveRounds),
   })
 
   ctx.tools.register(defineTool({
     name: 'get_goal',
+    sdk: {
+      module: 'goals', name: 'get',
+      overview: 'When asked to keep working across automatic rounds until an objective is met, set a session goal with a round limit and track its progress.',
+    },
     description: GET_DESCRIPTION,
     parameters: {},
     output: GOAL_OUTPUT,
@@ -221,6 +226,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'create_goal',
+    sdk: { module: 'goals', name: 'create' },
     description: CREATE_DESCRIPTION,
     parameters: {
       objective: {
@@ -248,6 +254,11 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'update_goal',
+    sdk: {
+      module: 'goals', name: 'update',
+      parameters: { goal_id: 'Current goal ID.', revision: 'Exact positive revision of the current goal.' },
+      relations: [{ to: 'get_goal', when: 'read the current ID and revision before updating' }],
+    },
     description: 'Update the exact current goal revision. edit and resume require a direct '
       + 'top-level human request. pause, complete, and blocked also work during an automatic '
       + 'continuation of the current goal. blocked is rejected before the configured minimum round count; the model remains '

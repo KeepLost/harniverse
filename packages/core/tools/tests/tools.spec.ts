@@ -815,22 +815,29 @@ describe('ToolRuntime', () => {
 
   it('suppresses presentation metadata only for nested composite dispatches', async () => {
     const ctx = await setup()
+    const nestedToken = Symbol('outer') as ToolExecutionToken
     ctx.tools.register({
       ...echoTool,
       name: 'meta-suppression',
       output: { ...echoTool.output, presentationMeta: () => ({ card: true }) },
     })
-    const direct = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('direct'), name: 'meta-suppression', arguments: {} })
-    const nested = await ctx.tools.execute({
-      signal: testToolSignal,
-      callId: CallId('nested'),
-      name: 'meta-suppression',
-      arguments: {},
-      parent: Symbol('outer') as ToolExecutionToken,
+    ctx.tools.register({
+      ...echoTool,
+      name: 'composite',
+      async execute(_args, exec) {
+        const inner = await ctx.tools.execute({
+          signal: exec.signal, callId: CallId('nested'), name: 'meta-suppression', arguments: {}, parent: exec.token,
+        })
+        return inner.meta === undefined ? 'nested' : 'direct'
+      },
     })
+    const direct = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('direct'), name: 'meta-suppression', arguments: {} })
     expect(direct.meta).toEqual({ card: true })
-    expect(nested.meta).toBeUndefined()
-    expect(nested.isError ? undefined : nested.value).toBe('')
+    // Only the registry's own token of a running execution makes a call nested.
+    const forged = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('forged'), name: 'meta-suppression', arguments: {}, parent: nestedToken })
+    expect(forged.meta).toEqual({ card: true })
+    const composite = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('composite'), name: 'composite', arguments: {} })
+    expect(composite.isError ? undefined : composite.value).toBe('nested')
   })
 
   it('carries a nested conclusion on the nested result for its composite to forward', async () => {
