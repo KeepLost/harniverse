@@ -50,6 +50,6 @@
     "@deepseek-ai/dsh-credentials-local": "workspace:^",
     "@deepseek-ai/dsh-identity": "workspace:^",
     "@deepseek-ai/dsh-invariants": "workspace:^",
-    "@types/ws": "^8.18.1"
+    "@types/ws": "^8.18.2"
   }
 }
