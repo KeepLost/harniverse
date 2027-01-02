@@ -6,7 +6,7 @@ The row an [agent preset](../../preset/agent-presets/README.md) carries to say w
 
 ## Why a row rather than a registry
 
-Development indexes enabled method names, including quota, terminal controls and Cordis where mounted. On-demand calls require a complete declaration in a successful request in this session.
+Development indexes enabled method names, including quota, terminal controls and Cordis where mounted. It declares `tools.skills.load` up front so the model can load a matching skill without first inspecting the function. On-demand calls require a complete declaration in a successful request in this session.
 
 The tool registry cannot move into a preset. Its consumers are all host-plane — [`dsh-agent-loop`](../agent-loop/README.md) reads its scheduler, [`dsh-apiproxy`](../../host/apiproxy/README.md) reads its presenters to render tool cards, and every tool plugin registers into it — and a service only moves down when all of its consumers move with it.
 

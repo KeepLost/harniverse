@@ -13,7 +13,7 @@ import type { ToolPlanTemplate } from '@deepseek-ai/dsh-tools'
 /** The working set a development session declares up front, reached through the SDK. */
 const DEVELOPMENT_RESIDENT = [
   'read', 'glob', 'grep', 'edit', 'write', 'apply_patch', 'bash', 'pwsh',
-  'todo_write', 'job_output', 'job_list', 'job_kill',
+  'todo_write', 'job_output', 'job_list', 'job_kill', 'skill',
 ] as const
 
 /** What a development session reaches after navigation. */
@@ -22,7 +22,7 @@ const DEVELOPMENT_DEMAND = [
   'web_search', 'web_fetch',
   'session_search', 'session_inspect', 'session_create', 'session_message', 'session_unload',
   'subagent', 'subagent_profile_define', 'subagent_profile_list', 'subagent_oar', 'subagent_interrupt', 'subagent_message', 'report',
-  'skill', 'artifact_read', 'lsp',
+  'artifact_read', 'lsp',
   'create_goal', 'get_goal', 'update_goal',
   'schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete',
   'terminal_open', 'terminal_send', 'terminal_read', 'terminal_signal', 'terminal_list', 'terminal_close',

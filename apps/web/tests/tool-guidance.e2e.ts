@@ -60,7 +60,7 @@ describe('web e2e: tool guidance follows the tool plan', () => {
     expect(toolSections(assembly)).toEqual([])
     const sdk = assembly.sections.find(section => section.name === 'tools:sdk')?.text ?? ''
     expect(sdk).toContain('Call a tool as `await tools.<module>.<member>(args)`')
-    for (const declaration of ['`tools.files.read(', '`tools.shell.bash(', '`tools.jobs.output(', '`tools.todo.write(']) expect(sdk).toContain(declaration)
+    for (const declaration of ['`tools.files.read(', '`tools.shell.bash(', '`tools.jobs.output(', '`tools.todo.write(', '`tools.skills.load(']) expect(sdk).toContain(declaration)
     expect(sdk).toContain(READ_GUIDE)
     expect(sdk).toContain('wait again or pass a larger `timeout_ms` instead of polling')
     expect(sdk).toContain('check `exitCode` before building on a result')

@@ -21,7 +21,7 @@ A tool no plan names is disabled, so a tool installed later never enters an exis
 ## Starting a session
 
 1. In the new-session view, click the Agent preset chip beside the workspace picker and choose **Future mode**.
-1. The session starts on the **Development** tool plan, the one shipped: files, shell, jobs, and todos declared up front; compaction direct; web, sessions, subagents, goals, schedules, and the rest on demand. You can change any member of the plan afterwards (below).
+1. The session starts on the **Development** tool plan, the one shipped: files, shell, jobs, todos, and `tools.skills.load` declared up front; compaction direct; web, sessions, subagents, goals, schedules, and the rest on demand. You can change any member of the plan afterwards (below).
 1. The session opens as usual. Send your first message as you normally would.
 
 Future mode needs the PTC runtime with its restricted evaluation unit (`@deepseek-ai/dsh-ptc-runtime-node`, loaded by the Web profile). On a deployment without it the plan is offered as unavailable, and a session that would need it is refused with the reason rather than started with a different tool set.
