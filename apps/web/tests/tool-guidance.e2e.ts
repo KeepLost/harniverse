@@ -86,6 +86,7 @@ describe('web e2e: tool guidance follows the tool plan', () => {
     const paths = entries.map(({ module, definition }) => `${module}.${definition.sdk?.name ?? definition.name}`)
     expect(paths).toEqual(expect.arrayContaining(['resources.quota', 'cordis.inspect.list', 'cordis.define', 'cordis.run']))
     if (process.platform !== 'win32') expect(paths).toEqual(expect.arrayContaining(['terminal.send', 'terminal.signal', 'terminal.open']))
+    expect(paths).toEqual(expect.arrayContaining(['workflow.ralph', 'compaction.history']))
     expect(paths).toEqual(expect.arrayContaining(['goals.create', 'goals.get', 'goals.update', 'subagents.launch', 'subagents.profiles.define']))
     expect(new Set(paths).size).toBe(paths.length)
   })

@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it } from 'vitest'
-import { CallId, createToolResultMessage, createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { CallId, createAssistantMessage, createToolResultMessage, createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import { Disclosures } from '../src/disclosures.ts'
 import { navigation, type NavigationEntry } from '../src/navigation.ts'
@@ -58,8 +58,13 @@ describe('session SDK declaration receipts', () => {
     const sdk = navigation(entries)
     const render = (limit: number) => state.render('a', entries, sdk, new Set(['gone', 'read', 'write']), limit)
     const result = (value: string) => createToolResultMessage({ callId: CallId('a'), isError: false, content: [{ type: 'text', text: value }] })
-    expect(render(10)).toMatch(/did not fit/)
+    expect(render(10)).toBe('')
+    expect(render(70)).toMatch(/did not fit/)
     const text = render(5000)
+    const boundary = createAssistantMessage({ source: { provider: 'test', model: 'test' }, content: [] })
+    await send({ messages: [result(text), boundary] })
+    expect(state.knows(entries[0]!)).toBe(false)
+    render(5000)
     await send({ messages: [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }), result(text.slice(0, -1))] })
     await send({ messages: [result(text)] })
     expect(state.knows(entries[0]!)).toBe(false)

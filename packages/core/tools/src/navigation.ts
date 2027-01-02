@@ -99,10 +99,12 @@ function canonical(value: unknown, key = ''): unknown {
 }
 
 /**
+ * Identify a callable contract independently of registration generation and prose.
  * @param entry - Effective SDK binding, including any confinement projection.
  * @returns A stable identity for the operation and its callable contract across registrations.
  */
-export function contractVersion({ definition: d, module, confined }: NavigationEntry): string {
+export function contractVersion(entry: NavigationEntry): string {
+  const { definition: d, module, confined } = entry
   const contract = [d.providerId ?? 'builtin', d.operationId ?? d.name, d.name, module, d.sdk?.name ?? d.name,
     d.sdk?.revision, canonical(projectBindingSchema(d, confined).parameters), canonical(d.output.schema)]
   return createHash('sha256').update(JSON.stringify(contract)).digest('hex')

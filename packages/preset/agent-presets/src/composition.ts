@@ -45,6 +45,7 @@ const TOOLS_BY_PACKAGE: Readonly<Record<string, readonly string[]>> = {
   '@deepseek-ai/dsh-tool-skill': ['skill'],
   '@deepseek-ai/dsh-tool-str-replace-editor': ['str_replace_editor'],
   '@deepseek-ai/dsh-tool-subagent-control': ['subagent_interrupt', 'subagent_message'],
+  '@deepseek-ai/dsh-tool-terminal': ['terminal_close', 'terminal_list', 'terminal_open', 'terminal_read', 'terminal_send', 'terminal_signal'],
   '@deepseek-ai/dsh-tool-todo': ['todo_write'],
   '@deepseek-ai/dsh-tool-web': ['web_fetch', 'web_search'],
   '@deepseek-ai/dsh-tool-workflow': ['workflow'],

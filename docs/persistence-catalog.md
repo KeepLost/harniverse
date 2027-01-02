@@ -1205,6 +1205,17 @@ Source: [`packages/workflow/tool-workflow/src/types.ts:47`](../packages/workflow
 
 ### `tools/*`
 
+<a id="toolsdisclosures--log-only"></a>
+
+#### `tools/disclosures` — log-only
+
+```ts persistence-catalog
+/** Log-only snapshot of SDK contracts delivered in successful model requests. */
+'tools/disclosures': { versions: Record<string, string> }
+```
+
+Source: [`packages/core/tools/src/types.ts:80`](../packages/core/tools/src/types.ts)
+
 <a id="toolsplan--log-only"></a>
 
 #### `tools/plan` — log-only

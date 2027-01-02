@@ -197,6 +197,10 @@
     - id: tool-compaction
       name: '@deepseek-ai/dsh-tool-compaction'
 
+    - id: tool-compaction-history
+      name: '@deepseek-ai/dsh-tool-compaction-history'
+      disabled: true
+
     - id: tool-result-pruner
       name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
       disabled: true
@@ -259,6 +263,10 @@
 
     - id: tool-workflow
       name: '@deepseek-ai/dsh-tool-workflow'
+
+    - id: tool-ralph
+      name: '@deepseek-ai/dsh-tool-ralph'
+      disabled: true
 
     - id: tool-peer
       name: '@deepseek-ai/dsh-tool-peer'

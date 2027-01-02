@@ -107,7 +107,7 @@ Every read failure degrades to no metadata — absent, malformed, wrongly typed,
 
 An absent root supplies no presets rather than failing: the user root does not exist until the first locally authored preset, and naming a default no root supplies already fails loud at resolution.
 
-`preset.yml` may also name `extends: <preset id>`. The base's composition file is what mounts; each of the extending preset's own rows — a complete, valid row — replaces the base row of the same id at any group depth, or inserts after the base rows. A base that is missing, broken, or reached through a cycle marks the extending preset broken instead of mounting a partial composition, and an edit to any file on the chain starts the next generation. The shipped `future` preset extends `standard` this way and adds one row.
+`preset.yml` may also name `extends: <preset id>`. The base's composition file is what mounts; each of the extending preset's own rows — a complete, valid row — replaces the base row of the same id at any group depth, or inserts after the base rows. A base that is missing, broken, or reached through a cycle marks the extending preset broken instead of mounting a partial composition, and an edit to any file on the chain starts the next generation. The shipped `future` preset extends `standard` this way and adds SDK presentation, Cordis and development tools.
 
 ### The writable root is this package's, the shipped root is the app's
 
