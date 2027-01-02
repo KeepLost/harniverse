@@ -55,6 +55,7 @@ Configure the provider row after its required services are available:
 | `maxTimeoutMs` | `600,000` | Elapsed deadline ceiling applied by the resolver |
 | `maxOutputBytes` | `67,108,864` | Combined serialized output and completion or diagnostic budget |
 | `maxOldGenerationSizeMb` | `512` | V8 old-generation heap limit in MiB |
+| `checkRestrictedBodies` | `false` | Compile and type-check restricted function bodies before execution, including `run_code` on a tool plan |
 | `maxMessageBytes` | `134,217,728` | Limit for a control message, outstanding binding-argument bytes and queued control writes |
 | `maxPendingCalls` | `128` | Maximum simultaneous host binding calls |
 | `stopGraceMs` | `3,000` | Time to wait for cooperative stop acknowledgment before terminating the process |
@@ -127,7 +128,9 @@ The host owns policy, deadlines, binding lookup and process cleanup. The child o
 
 ### Restricted programs
 
-`restricted` runs the program in the restricted evaluation unit: a worker thread creates one QuickJS context per run and disposes it with the run, exposing only the declared binding namespaces (null-prototype objects), `inspect`, and the binding error class — no host global, module loader, timer, or I/O. The program is an erasable TypeScript async function body, stripped on the host. `restrictedMemoryBytes` (default 256 MiB) and `restrictedStackBytes` (default 1 MiB) bound the guest, `maxOutputBytes` caps `inspect` output, and the numeric `timeoutMs` — defaulted from `timeoutMs` when omitted, `null` refused — includes binding and approval waits. Stopping a run (deadline, abort, disposal) terminates the thread, so a busy loop cannot stall the Host and no state, grant, or late call survives the run; a thread that finished normally is reused. Results carry `output` (one text block of everything `inspect` printed) and the JSON completion as `value`; failures are `exception`, `timeout`, `abort`, `worker-exit`, `invalid-output`, or `output-limit`. The TypeScript source of the guest thread runs under Node's type stripping; the built `lib/restricted-worker.js` is bundled with QuickJS external.
+`restricted` creates a fresh QuickJS context per evaluation in a worker thread. The guest has declared bindings, `inspect` and the binding error class, with no host globals, host imports, timers or I/O. By default the Host strips an erasable async function body. `restrictedMemoryBytes` (256 MiB) and `restrictedStackBytes` (1 MiB) bound the guest, `maxOutputBytes` caps `inspect` text, and the numeric deadline includes compilation, bindings and approval waits. Omitting the deadline selects the configured default; `null` is refused. Abort, timeout and disposal terminate the thread. A successful thread can serve another fresh guest. The result carries `output` and a JSON completion as `value`.
+
+`restricted.project` explicitly selects a [checked entry](../../../docs/subsystems/ptc-runtime.md#restricted-typescript-projects), taking precedence over `checkRestrictedBodies`. The worker loads TypeScript on demand under its V8 heap limit and uses strict ES2022 types and supplied declarations. Up to 128 additional `.ts` files and 1 MiB total UTF-8 source, dependency names and declarations are accepted. Use letters, digits, underscores and hyphens in path segments and relative `.js` imports. Static and dynamic imports resolve only within the submitted sources. Diagnostics carry original locations; source maps locate guest exceptions when a mapped stack frame exists. A compile error prevents the whole evaluation. Runtime failures preserve any completed effects. Type checking costs time per project and cannot establish authorization.
 
 ### Launch and control
 

@@ -37,7 +37,9 @@ tools:
 
 对拥有选择的 Agent，`get`、`schemas` 与提示词装配只展示启用的成员加 `run_code`，请求头只携带 `run_code` 与 `native` 成员。只有当 `parent` 是本注册表为同一 Agent 仍在运行的执行签发的令牌时，调用才算嵌套。对 native 成员的嵌套调用、对非 native 成员的直接调用、命名禁用或不存在工具的调用，以及伪造的嵌套调用，都在 `tools/pre-execute`、审批与守卫之前解析为 `UNKNOWN_TOOL`。派发时注册表重新核对调用被准入时所依据的注册代与选择修订，因此在等待审批期间工具被重新绑定或方案被更改的调用会被拒绝。每次注册获得新的代；`ToolDefinition` 带可选的 `providerId` 与 `operationId`（成员设置所依据的稳定身份——MCP 服务器报告 `mcp:<server>` 及其自己的工具名）以及可选的 `sdk` 导航元数据。`tools/plan` 事件只记日志且为只增。
 
-`navigation(entries)` 把启用的工具从一个有序目录投影为 `tools` SDK：在客户中用 `tools.<module>.<member>` 树替换运行时安装的按名字扁平 `tools` 绑定表，并扩展 `inspect` 以描述模块、成员与声明关联的引导脚本；包含使用指引与进程内常驻声明的系统段落；以及标记为 `interpolate: false` 的运行时上下文外部模块清单与其常驻声明。会话无法到达的关联目标被丢弃。在处于方案上的会话中，`run_code` 在运行时的受限执行单元中运行程序（`restricted: { bootstrap }`），没有保留状态也没有沙箱提权；没有该单元的运行时拒绝程序而不是回退。决策记录见[工具方案 Agent Note](../../../.agents/notes/implemented/architecture/2026-12-31-session-tool-plans-and-restricted-ptc.md)。 关于工具的提示词 section 或 context 用 `tools` 点名它们；注册表只为能到达其中之一的 scope 保留，对处于方案上的会话还要其中之一是 Native——这些段落是为直接调用写的，只经程序到达的成员改由声明与 guide 呈现。什么都没启用的方案同样不渲染 SDK 使用规则。
+`navigation(entries)` 从同一份有序目录投影启用的工具。`tools` 根初始化代码构建 SDK 树，为 `inspect` 注册对象身份。按需生成的环境声明使用同一批签名，包括按需函数。受限调用返回声明的 JSON 值，包括图像元数据。类型检查不授予访问权。系统段落包含用法和进程内常驻声明。外部模块及其常驻声明进入标有 `interpolate: false` 的运行时上下文。不可达的关联目标会被省略。
+
+采用[工具方案](../../../.agents/notes/implemented/architecture/2026-12-31-session-tool-plans-and-restricted-ptc.md)时，`run_code` 要求受限求值，不保留状态，不能沙箱提权。注册表仅为可达的 Native 工具保留专门的直调指引。SDK 函数使用声明及 guide。空方案不渲染 SDK 使用规则。
 
 提供方用 `sdk.module` 与 `sdk.name` 指定模块与成员名，默认是根模块和注册名。`overview` 说明何时使用模块、能完成什么，`guide` 说明函数用途和易错点，缺省时使用工具描述。`parameters` 只替换字段说明，类型仍来自输入输出 schema。`relations` 指向其他可达成员。注册名仍用于权限、执行和持久化。
 

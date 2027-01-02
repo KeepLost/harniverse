@@ -46,6 +46,12 @@ describe.skipIf(!built)('built lib real load path (plain node)', () => {
       const { default: SandboxPolicy } = await import('@deepseek-ai/dsh-sandbox-policy')
       await ctx.plugin(SandboxPolicy, { mode: 'read-only' })
       await ctx.plugin(NodePtcRuntime, ${JSON.stringify({ executionMode })})
+      const project = await ctx.ptcRuntime.run(ctx.ptcRuntime.resolve({
+        program: 'import { answer } from "./answer.js"; export default await answer()',
+        restricted: { project: { format: 'module', files: { 'answer.ts': 'export async function answer(): Promise<number> { return 42 }' } } },
+        bindings: [],
+      }))
+      if (project.value !== 42) throw Error(JSON.stringify(project))
       const result = await ctx.ptcRuntime.run(ctx.ptcRuntime.resolve({
         program: ${JSON.stringify(program)},
         bindings: [{

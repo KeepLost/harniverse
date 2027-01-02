@@ -57,7 +57,9 @@ export interface NavigationEntry {
 export interface NavigationProjection {
   readonly documents: ReadonlyMap<string, string>
   readonly external: ReadonlySet<string>
-  /** Trusted JavaScript run once in the guest before the program: installs `tools` and widens `inspect`. */
+  /** Ambient types for the enabled SDK including demand members. Never a disclosure. */
+  readonly declaration: string
+  /** Trusted root initializer: installs `tools` and registers inspected identities. */
   readonly setup: string
   /** Usage, resident declarations and a directory of in-process modules. */
   readonly system: string
@@ -231,6 +233,24 @@ const residentNames = (entries: readonly NavigationEntry[]): Set<string> => new 
   entries.filter(entry => entry.resident).map(entry => entry.definition.name),
 )
 
+/** Render the very same signatures as type members, including intermediate modules. */
+function ambient(modules: CatalogModule[]): string {
+  interface Node { children: Map<string, Node>; methods: string[] }
+  const node = (): Node => ({ children: new Map(), methods: [] })
+  const root = node()
+  for (const module of modules) {
+    let current = root
+    for (const segment of module.segments) {
+      const child = current.children.get(segment) ?? node()
+      current.children.set(segment, child)
+      current = child
+    }
+    for (const member of module.members) current.methods.push(`${JSON.stringify(member.name)}${member.signature.slice(member.path.length)};`)
+  }
+  const render = (part: Node): string => `{${part.methods.join('\n')}${[...part.children].map(([key, child]) => `readonly ${JSON.stringify(key)}: ${render(child)};`).join('\n')}}`
+  return `type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };\ndeclare const tools: ${render(root)};`
+}
+
 /** The guest-side `describe`, as source: the host never interprets tool descriptions, only the guest prints them. */
 const DESCRIBE = `function describe(node) {
   if (node.kind === 'value') return node.value;
@@ -288,38 +308,28 @@ export function navigation(entries: readonly NavigationEntry[], direct: readonly
   ].join('\n')
   const setup = `(() => {
   const catalog = ${JSON.stringify(modules)};
-  const print = globalThis.inspect;
-  const reference = globalThis.__reference;
-  const refs = new WeakMap();
-  const lookup = refs.get.bind(refs);
   const set = (object, key, value) => Object.defineProperty(object, key, { value, enumerable: true, writable: true, configurable: true });
   // The runtime installs the bindings as a flat name-keyed \`tools\`; the module tree replaces it.
   const bindings = globalThis.tools;
   const tools = {};
-  set(tools, '__sdk', { kind: 'root', catalog });
+  register(tools, () => describe({ kind: 'root', catalog }));
   for (const module of catalog) {
     let node = tools;
     for (const part of module.segments) { if (!Object.hasOwn(node, part)) set(node, part, {}); node = node[part]; }
-    set(node, '__sdk', { kind: 'module', module });
-    refs.set(node, module.members.map(m => m.binding));
+    register(node, () => describe({ kind: 'module', module }), module.members.map(m => m.binding));
     for (const member of module.members) {
       const fn = bindings?.[member.binding];
       if (typeof fn !== 'function') continue;
-      Object.defineProperty(fn, '__sdk', { value: { kind: 'member', module, member }, configurable: true });
       set(node, member.name, fn);
-      refs.set(fn, [member.binding]);
+      register(fn, () => describe({ kind: 'member', member }), [member.binding]);
     }
   }
   globalThis.tools = tools;
   ${DESCRIBE}
-  globalThis.inspect = (...values) => {
-    for (const value of values) {
-      const keys = lookup(value);
-      if (reference && keys) { for (const key of keys) reference(key); }
-      else print(describe(value?.__sdk ?? { kind: 'value', value }));
-    }
-  };
 })();`
   const documents = new Map(modules.flatMap(m => m.members.map(member => [member.binding, declaration(member)] as const)))
-  return { setup, system, context, documents, external: new Set(providers.flatMap(m => m.members.map(member => member.binding))) }
+  return {
+    setup, get declaration() { return ambient(modules) }, system, context, documents,
+    external: new Set(providers.flatMap(m => m.members.map(member => member.binding))),
+  }
 }

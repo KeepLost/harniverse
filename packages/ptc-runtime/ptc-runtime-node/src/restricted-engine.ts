@@ -10,7 +10,7 @@
 
 import { stripTypeScriptTypes } from 'node:module'
 import { Worker } from 'node:worker_threads'
-import type { PtcBindingFunction, PtcBindingNamespace, PtcJsonValue, PtcOutput, PtcRunFailure, PtcRunResult, PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
+import type { PtcBindingFunction, PtcBindingNamespace, PtcJsonValue, PtcOutput, PtcRestrictedRun, PtcRunFailure, PtcRunResult, PtcRunSpec } from '@deepseek-ai/dsh-ptc-runtime'
 import type { RestrictedHostMessage, RestrictedWorkerMessage } from './restricted-worker.ts'
 
 /** Resource limits of one guest, enforced by the QuickJS runtime and the host together. */
@@ -18,6 +18,7 @@ export interface RestrictedLimits {
   readonly memoryBytes: number
   readonly stackBytes: number
   readonly maxOutputBytes: number
+  readonly maxOldGenerationSizeMb: number
 }
 
 /** One run in flight: its thread, its pending calls, and how it ends. */
@@ -54,17 +55,36 @@ export class RestrictedEngine {
    * @param spec - A restricted spec whose `timeoutMs` the runtime's `resolve` made numeric and whose `signal` the runtime fused.
    * @returns Inspect output, the JSON completion, or a structured failure.
    */
-  run(spec: PtcRunSpec & { readonly timeoutMs: number; readonly signal: AbortSignal }): Promise<PtcRunResult> {
-    let program: string
+  run(spec: PtcRunSpec & { restricted: PtcRestrictedRun; timeoutMs: number; signal: AbortSignal }): Promise<PtcRunResult> {
+    const { roots = [], project } = spec.restricted
+    const handlers = new Map(roots.map(root => [root.global, root.onReference]))
+    const globals = new Set(spec.bindings.map(binding => binding.global))
+    if (handlers.size !== roots.length || roots.some(root => !globals.has(root.global))) {
+      throw new Error('restricted PTC requires a unique matching namespace for each root')
+    }
+    const initializers = roots.map(root => ({
+      global: root.global, declaration: project ? root.declaration : '', setup: root.setup, report: !!root.onReference,
+    }))
+    if (project) {
+      const files = Object.entries(project.files ?? {})
+      const source = [spec.program, ...initializers.map(root => root.declaration), ...files.flat()]
+      const size = source.reduce((n, text) => n + Buffer.byteLength(text), 0)
+      if (files.length > 128 || size > 2 ** 20) throw new Error('restricted project exceeds 128 dependencies or 1 MiB of source')
+    }
+    let program = spec.program
     try {
       // The program is an async function body: wrap before stripping so a
       // top-level `return` is legal, and evaluate the stripped wrapper as is.
-      program = stripTypeScriptTypes(`(async () => {\n${spec.program}\n})()`, { mode: 'strip' })
+      if (!project) program = stripTypeScriptTypes(`(async () => {\n${spec.program}\n})()`, { mode: 'strip' })
     } catch (error: unknown) {
       return Promise.resolve({ output: [], error: { kind: 'exception', message: `restricted program is not erasable TypeScript: ${messageOf(error)}` } })
     }
     const errorClass = spec.bindings[0]?.errorClass
-    const worker = this.idle ?? new Worker(this.workerUrl)
+    const worker = this.idle ?? new Worker(this.workerUrl, {
+      // The worker loads a file even when a host starts via node --input-type=module -e.
+      execArgv: [],
+      resourceLimits: { maxOldGenerationSizeMb: this.limits.maxOldGenerationSizeMb },
+    })
     this.idle = undefined
     const controller = new AbortController()
     const signal = AbortSignal.any([spec.signal, controller.signal])
@@ -85,9 +105,12 @@ export class RestrictedEngine {
       for (const call of run.calls) call.abort()
       run.calls.clear()
       this.active.delete(worker)
-      if (reuse && !this.disposed) this.idle = worker
-      else void worker.terminate()
-      settled.resolve(outcome)
+      if (reuse && !this.disposed && !this.idle) {
+        this.idle = worker
+        settled.resolve(outcome)
+      } else {
+        void worker.terminate().then(() => { settled.resolve(outcome) })
+      }
     }
     const stop = (error: PtcRunFailure): void => {
       finish({ output: output(run), error }, false)
@@ -107,7 +130,8 @@ export class RestrictedEngine {
     const onMessage = (message: RestrictedWorkerMessage): void => {
       if (message.type === 'reference') {
         try {
-          spec.restricted?.onReference?.(message.key)
+          const handler = message.root === '' ? spec.restricted.onReference : handlers.get(message.root)
+          handler?.(message.key)
         } catch (error) {
           stop({ kind: 'exception', message: messageOf(error) })
         }
@@ -155,7 +179,9 @@ export class RestrictedEngine {
     worker.postMessage({
       type: 'run',
       program,
-      ...spec.restricted?.bootstrap === undefined ? {} : { bootstrap: spec.restricted.bootstrap },
+      project,
+      roots: initializers,
+      ...spec.restricted.bootstrap === undefined ? {} : { bootstrap: spec.restricted.bootstrap },
       namespaces: spec.bindings.map(namespace => ({ global: namespace.global, members: Object.keys(namespace.functions) })),
       ...errorClass === undefined ? {} : { errorClass },
       memoryBytes: this.limits.memoryBytes,

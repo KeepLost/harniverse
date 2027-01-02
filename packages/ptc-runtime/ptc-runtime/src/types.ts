@@ -31,8 +31,34 @@ export type PtcBindingFunction = (args: unknown, signal?: AbortSignal) => Promis
 /** A lossless JSON value transferable through the dependency-light Service Definition. */
 export type PtcJsonValue = null | boolean | number | string | PtcJsonValue[] | { [key: string]: PtcJsonValue }
 
+/** One trusted contribution over a binding namespace, scoped to a single evaluation. */
+export interface PtcRestrictedRoot {
+  /** Name of the corresponding binding namespace. */
+  readonly global: string
+  /** Ambient TypeScript declarations for this root; never evaluated. */
+  readonly declaration: string
+  /** Trusted initializer body. `register(value, describe, keys)` associates identity with a description and optional keys. */
+  readonly setup?: string
+  /** Receives deduplicated keys for inspected identities on this root instead of printing the description. */
+  readonly onReference?: (key: string) => void
+}
+
+/** Explicitly checked project. The request's program supplies main.ts. */
+export interface PtcProject {
+  /** An async function body or an ES module whose awaited default export is the completion. */
+  readonly format: 'function-body' | 'module'
+  /** Relative virtual .ts paths, imported with relative .js specifiers. No host resolution. */
+  readonly files?: Readonly<Record<string, string>>
+  /** Check without evaluating initializers, modules or program code. */
+  readonly checkOnly?: boolean
+}
+
 /** What a restricted run adds to a request. */
 export interface PtcRestrictedRun {
+  /** Omission keeps the fast erasable function-body path. */
+  project?: PtcProject
+  /** Independent per-namespace declarations, navigation and trusted initialization. */
+  roots?: readonly PtcRestrictedRoot[]
   /** Trusted JavaScript run once in the guest before the program; it may install globals over the declared bindings. */
   bootstrap?: string
   /** Receive opaque references emitted by the trusted bootstrap through its private `__reference` hook. */

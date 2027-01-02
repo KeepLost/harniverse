@@ -61,7 +61,7 @@
 | `peer/paired` | `emit` | [`packages/peer/peer-host/src/types.ts:12`](../packages/peer/peer-host/src/types.ts) | [`peer-host`](../packages/peer/peer-host) (`emit`) | `apiproxy`, [`peer-host`](../packages/peer/peer-host) |
 | `peer/removed` | `emit` | [`packages/peer/peer-host/src/types.ts:18`](../packages/peer/peer-host/src/types.ts) | [`peer-host`](../packages/peer/peer-host) (`emit`) | `apiproxy`, [`peer-host`](../packages/peer/peer-host) |
 | `peer/revoked` | `emit` | [`packages/peer/peer-host/src/types.ts:24`](../packages/peer/peer-host/src/types.ts) | [`peer-host`](../packages/peer/peer-host) (`emit`) | `apiproxy`, [`peer-host`](../packages/peer/peer-host) |
-| `ptc-runtime/state-lost` | `emit` | [`packages/ptc-runtime/ptc-runtime/src/index.ts:105`](../packages/ptc-runtime/ptc-runtime/src/index.ts) | [`ptc-runtime`](../packages/ptc-runtime/ptc-runtime) (`emit`) | [`tools`](../packages/core/tools) |
+| `ptc-runtime/state-lost` | `emit` | [`packages/ptc-runtime/ptc-runtime/src/index.ts:108`](../packages/ptc-runtime/ptc-runtime/src/index.ts) | [`ptc-runtime`](../packages/ptc-runtime/ptc-runtime) (`emit`) | [`tools`](../packages/core/tools) |
 | `remote-runtime/ownerless` | `emit` | [`packages/ssh/remote-runtime/src/index.ts:45`](../packages/ssh/remote-runtime/src/index.ts) | [`remote-runtime`](../packages/ssh/remote-runtime) (`emit`) | - |
 | `remote-runtime/shutdown` | `emit` | [`packages/ssh/remote-runtime/src/index.ts:50`](../packages/ssh/remote-runtime/src/index.ts) | [`remote-runtime`](../packages/ssh/remote-runtime) (`emit`) | - |
 | `scheduler/change` | `emit` | [`packages/schedule/scheduler/src/types.ts:159`](../packages/schedule/scheduler/src/types.ts) | [`scheduler`](../packages/schedule/scheduler) (`emit`) | `apiproxy` |

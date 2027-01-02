@@ -35,6 +35,7 @@ export class NodePtcRuntime extends PtcRuntime {
     graceMs: z.number().default(3_000),
     restrictedMemoryBytes: z.number().default(268_435_456),
     restrictedStackBytes: z.number().default(1_048_576),
+    checkRestrictedBodies: z.boolean().default(false),
     launch: z.union([
       z.object({ kind: z.const('node-script').required(), executable: z.string().required(), bootstrapPath: z.string() }),
       z.object({ kind: z.const('embedded').required(), executable: z.string().required() }),
@@ -69,6 +70,7 @@ export class NodePtcRuntime extends PtcRuntime {
         memoryBytes: this.config.restrictedMemoryBytes,
         stackBytes: this.config.restrictedStackBytes,
         maxOutputBytes: this.config.maxOutputBytes,
+        maxOldGenerationSizeMb: this.config.maxOldGenerationSizeMb,
       },
     )
     ctx.effect(() => async () => {
@@ -119,6 +121,9 @@ export class NodePtcRuntime extends PtcRuntime {
     }
     validateBindings(request)
     for (const namespace of request.bindings) {
+      if (namespace.global.startsWith('__') || namespace.global === 'ToolCallError' || namespace.global in globalThis) {
+        throw new Error(`${source}: reserved binding global ${namespace.global}`)
+      }
       if ([namespace.global, ...Object.keys(namespace.functions)].some(name => name.includes('\u0001'))) {
         throw new Error(`${source}: binding names must not contain the U+0001 character`)
       }
@@ -126,7 +131,11 @@ export class NodePtcRuntime extends PtcRuntime {
     // A state owner names retained memory a restricted guest never keeps.
     const { stateOwner: _owner, ...rest } = request
     void _owner
-    return { ...rest, cwd: '', timeoutMs: clampTimeout(request.timeoutMs ?? this.config.timeoutMs, this.config.timeoutMs, this.config.maxTimeoutMs, `${source} timeoutMs`) }
+    const timeoutMs = clampTimeout(request.timeoutMs ?? this.config.timeoutMs, this.config.timeoutMs, this.config.maxTimeoutMs, `${source} timeoutMs`)
+    if (this.config.checkRestrictedBodies && !request.restricted?.project) {
+      rest.restricted = { ...request.restricted, project: { format: 'function-body' } }
+    }
+    return { ...rest, cwd: '', timeoutMs }
   }
 
   /**
@@ -153,7 +162,7 @@ export class NodePtcRuntime extends PtcRuntime {
       const signal = spec.signal === undefined ? controller.signal : AbortSignal.any([spec.signal, controller.signal])
       return spec.restricted === undefined
         ? await this.execution.run({ ...spec, signal })
-        : await this.restricted.run({ ...spec, signal, timeoutMs: spec.timeoutMs as number })
+        : await this.restricted.run({ ...spec, restricted: spec.restricted, signal, timeoutMs: spec.timeoutMs as number })
     } finally {
       unregister?.()
       this.live.delete(live)

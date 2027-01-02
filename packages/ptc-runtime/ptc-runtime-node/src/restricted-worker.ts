@@ -3,23 +3,27 @@
  * run, created for the program and disposed with it: nothing a program
  * created survives to the next run. The guest exposes exactly the declared
  * binding namespaces, `inspect`, and the binding error class; no host
- * global, module loader, timer, or I/O reaches it. The host thread owns the
+ * global, host modules, timer, or I/O reaches it. The host thread owns the
  * deadline and the bindings and terminates this thread to stop a run.
  *
  * This file runs untransformed under Node's type stripping in source trees,
- * so it stays within erasable TypeScript syntax and imports nothing relative.
+ * so its local dependencies also use erasable TypeScript syntax.
  * @module @deepseek-ai/dsh-ptc-runtime-node/src/restricted-worker
  */
 
 import { parentPort } from 'node:worker_threads'
 import { getQuickJS } from 'quickjs-emscripten'
 import type { QuickJSHandle, QuickJSWASMModule } from 'quickjs-emscripten'
+import type { PtcProject } from '@deepseek-ai/dsh-ptc-runtime'
+import { compileProject, type CompiledProject } from './project.ts'
 
 /** What the host thread asks one run to evaluate. */
 export interface RestrictedRunMessage {
   readonly type: 'run'
-  /** JavaScript: the async function body, already wrapped and stripped of TypeScript syntax. */
+  /** Raw TypeScript for projects, wrapped stripped JavaScript for fast bodies. */
   readonly program: string
+  readonly project: PtcProject | undefined
+  readonly roots: readonly { global: string; declaration: string; setup: string | undefined; report: boolean }[]
   /** Trusted JavaScript run once before the program; it may rebind what the guest exposes. */
   readonly bootstrap?: string
   /** Binding namespaces: the global each one installs and the member names it carries. */
@@ -61,7 +65,7 @@ export type RestrictedHostMessage =
   | { readonly type: 'settle'; readonly id: number; readonly ok: boolean; readonly value?: unknown; readonly error?: { readonly message: string } }
 
 /** What the guest thread reports: binding calls, inspect output, and the completion. */
-export type RestrictedWorkerMessage = RestrictedCallMessage | RestrictedInspectMessage | RestrictedDoneMessage | { type: 'reference'; key: string }
+export type RestrictedWorkerMessage = RestrictedCallMessage | RestrictedInspectMessage | RestrictedDoneMessage | { type: 'reference'; root: string; key: string }
 
 type SettleMessage = Extract<RestrictedHostMessage, { type: 'settle' }>
 
@@ -88,9 +92,28 @@ const PRELUDE = `(() => {
     else pending.reject(new ToolCallError(message, toolName));
   };
   globalThis.__ok = (value) => __report(1, value === undefined ? ${JSON.stringify(UNDEFINED_COMPLETION)} : JSON.stringify(value), '');
-  globalThis.__err = (error) => __report(0, String(error && error.message !== undefined ? error.message : error), typeof error === 'object' && error !== null && error.name === 'ToolCallError' ? 'ToolCallError' : '');
+  globalThis.__err = (error) => __report(0, String(error && error.message !== undefined ? error.message : error), String(error?.stack ?? ''));
   globalThis.inspect = (...values) => __emit(values.map((value) => typeof value === 'string' ? value : JSON.stringify(value) ?? String(value)).join('\\n') + '\\n');
 })();`
+
+/** Capture a single private inspection table before executing any project source. */
+const environment = (roots: RestrictedRunMessage['roots']): string => `(() => {
+  const print = inspect, reference = __reference;
+  const descriptions = new WeakMap();
+  const lookup = descriptions.get.bind(descriptions);
+  const register = (root, report) => (value, describe, keys) => {
+    descriptions.set(value, report && keys
+      ? () => { for (let i=0; i<keys.length; i++) reference(keys[i], root); }
+      : () => print(describe()));
+  };
+  ${roots.map(root => `((register) => { ${root.setup ?? ''}\n})(register(${JSON.stringify(root.global)}, ${String(root.report)}));`).join('\n')}
+  globalThis.inspect = (...values) => {
+    for (const value of values) {
+      const show = lookup(value);
+      if (show) show(); else print(value);
+    }
+  };
+})()`
 
 /** One null-prototype object per namespace, with one function per binding member. */
 const NAMESPACES = (namespaces: RestrictedRunMessage['namespaces']): string => namespaces.map(({ global, members }) => `globalThis[${JSON.stringify(global)}] = Object.create(null);
@@ -112,7 +135,25 @@ const messageOf = (error: unknown): string => error instanceof Error ? error.mes
  * @returns A promise that settles once the context is disposed; the completion itself is posted, not returned.
  */
 export async function run(message: RestrictedRunMessage, QuickJS: QuickJSWASMModule): Promise<void> {
+  let project: CompiledProject | undefined
+  if (message.project) {
+    try {
+      project = compileProject(message.program, message.project, message.roots.map(root => root.declaration))
+    } catch (error) {
+      post({ type: 'done', ok: false, error: { message: messageOf(error) } })
+      return
+    }
+    if (message.project.checkOnly) {
+      post({ type: 'done', ok: true })
+      return
+    }
+  }
   const runtime = QuickJS.newRuntime()
+  if (project) {
+    const { modules, resolve } = project
+    runtime.setModuleLoader(name => modules.get(name) ?? { error: new Error('Unavailable virtual module') },
+      (base, name) => resolve(base, name) ?? { error: new Error(`Unavailable virtual module: ${name}`) })
+  }
   runtime.setMemoryLimit(message.memoryBytes)
   runtime.setMaxStackSize(message.stackBytes)
   const vm = runtime.newContext()
@@ -165,11 +206,13 @@ export async function run(message: RestrictedRunMessage, QuickJS: QuickJSWASMMod
     return undefined
   })
   const references = new Set<string>()
-  define('__reference', (handle) => {
+  define('__reference', (handle, space?: QuickJSHandle) => {
     const key = vm.getString(handle)
-    if (!references.has(key)) {
-      references.add(key)
-      post({ type: 'reference', key })
+    const root = space ? vm.getString(space) : ''
+    const id = `${root}:${key}`
+    if (!references.has(id)) {
+      references.add(id)
+      post({ type: 'reference', root, key })
     }
     return undefined
   })
@@ -180,8 +223,8 @@ export async function run(message: RestrictedRunMessage, QuickJS: QuickJSWASMMod
       finish({ type: 'done', ok: true, ...value === UNDEFINED_COMPLETION ? {} : { value } })
     }
     else {
-      const name = vm.getString(kind)
-      finish({ type: 'done', ok: false, error: { message: vm.getString(payload), ...(name.length > 0 ? { name } : {}) } })
+      const at = project?.location(vm.getString(kind))
+      finish({ type: 'done', ok: false, error: { message: (at ? `${at}: ` : '') + vm.getString(payload) } })
     }
     return undefined
   })
@@ -217,11 +260,14 @@ export async function run(message: RestrictedRunMessage, QuickJS: QuickJSWASMMod
   const prepared = evaluate(ERROR_CLASS(message.errorClass))
     && evaluate(PRELUDE)
     && (message.namespaces.length === 0 || evaluate(NAMESPACES(message.namespaces)))
+    && (message.roots.length === 0 || evaluate(environment(message.roots)))
     && (message.bootstrap === undefined || evaluate(message.bootstrap))
     && evaluate('delete globalThis.__reference')
   if (prepared) {
     try {
-      const program = vm.unwrapResult(vm.evalCode(message.program))
+      const program = vm.unwrapResult(project
+        ? vm.evalCode('import("./main.js").then(entry => entry.default)', '/src/entry.js', { type: 'global' })
+        : vm.evalCode(message.program))
       const then = vm.getProp(program, 'then')
       const ok = vm.getProp(globals, '__ok')
       const failed = vm.getProp(globals, '__err')

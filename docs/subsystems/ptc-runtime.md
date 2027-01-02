@@ -136,6 +136,12 @@ type PtcProgramFormat = 'function-body' | 'repl' | 'script'
 
 `programFormat` distinguishes async function bodies, REPL statements, and scripts. REPL and Script programs accept top-level `await`, declarations, and a final expression; top-level `return` is not supported. The Node Script provider lowers top-level await and awaits the completion value; its [declaration limitations](../../packages/ptc-runtime/ptc-runtime-node/README.md#known-limitations-and-deferred-work) apply to transformed programs. `retainsState` reports memory retention independently of source syntax. `stateOwner` is an in-process object identity for optional retained memory; distinct objects remain isolated. Consumers await `release(owner)` when that owner ends; cleanup failures reject that call. Omitted owners are one-shot, and stateless providers ignore ownership. The [persistent Node provider](../../packages/ptc-runtime/ptc-runtime-node/README.md#persistent-repl) defines reset and recovery behavior; no retained object enters the durable Session format.
 
+## Restricted TypeScript projects
+
+`PtcRestrictedRun.project` selects a checked virtual project. `program` supplies `main.ts`. `PtcProject.format` selects `function-body` (top-level `return` and `await`) or `module` (await the default export). `files` maps relative TypeScript paths to sources. `checkOnly` validates without running any initializers. The [Node provider](../../packages/ptc-runtime/ptc-runtime-node/README.md) defines the supported library, import paths and limits.
+
+`PtcRestrictedRun.roots` attaches one `PtcRestrictedRoot` per participating binding global. Each supplies an ambient `declaration`, optional trusted `setup` and optional `onReference`. The runtime keeps inspection identities local to this evaluation. All roots and modules share the same grants. Only pass trusted host code as setup or bootstrap; put submitted source in the project.
+
 ## Bindings: host functions as program globals
 
 Each `PtcBindingNamespace` becomes a global object of async callables; PTC passes `tools`. Arguments must be lossless JSON; resolutions also support host-issued `PtcImage` values (a stored image with its program-readable path, emitted by inspection when selected) and `PtcInspectableValue` values (a JSON object or array whose unchanged inspection renders host-authored text). Providers enforce their own transport caps; the seam sets no uniform binding-byte limit. An optional error-class descriptor creates program-visible typed rejections without naming a consumer inside the runtime. Binding names are own properties, so `__proto__` cannot traverse a prototype:
@@ -284,7 +290,7 @@ abstract resolve(request: PtcRunRequest): PtcRunSpec
 abstract run(spec: PtcRunSpec): Promise<PtcRunResult>
 ```
 
-Source: [`packages/ptc-runtime/ptc-runtime/src/index.ts:116`](../../packages/ptc-runtime/ptc-runtime/src/index.ts)
+Source: [`packages/ptc-runtime/ptc-runtime/src/index.ts:119`](../../packages/ptc-runtime/ptc-runtime/src/index.ts)
 
 <a id="ptc-runtime-events"></a>
 
@@ -305,5 +311,5 @@ A previously usable retained environment is permanently closed to further runs. 
 'ptc-runtime/state-lost'(loss: { runtime: PtcRuntime; owner: object }): void
 ```
 
-Source: [`packages/ptc-runtime/ptc-runtime/src/index.ts:105`](../../packages/ptc-runtime/ptc-runtime/src/index.ts)
+Source: [`packages/ptc-runtime/ptc-runtime/src/index.ts:108`](../../packages/ptc-runtime/ptc-runtime/src/index.ts)
 <!-- END GENERATED cordis-surface -->

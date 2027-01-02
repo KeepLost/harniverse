@@ -60,10 +60,10 @@ describe('session-owned tool plans', () => {
     ctx.tools.initializeToolPlan(agent)
     const run = () => ctx.tools.execute({ ...input('run_code'), arguments: { code: 'inspect', description: 'test' } })
     vi.spyOn(ctx.ptcRuntime, 'run').mockImplementationOnce(async (spec) => {
-      spec.restricted?.onReference?.('removed')
+      spec.restricted?.roots?.[0]?.onReference?.('removed')
       return { output: [] }
     }).mockImplementationOnce(async (spec) => {
-      spec.restricted?.onReference?.('read')
+      spec.restricted?.roots?.[0]?.onReference?.('read')
       return { output: [{ type: 'image', attachment: { attachmentId: 'sha256:fixture' as never, mediaType: 'image/png', bytes: 4, width: 1, height: 1 } }] }
     })
     expect((await run()).content[0]).toHaveProperty('text', '(run_code completed with no output)')
@@ -359,7 +359,8 @@ describe('tool plan management', () => {
     const result = await ctx.tools.execute({ ...input('run_code'), arguments: { code: 'return 1', description: 'count' } })
     if (result.isError) throw new Error(JSON.stringify(result.error))
     expect(runtime.last).toMatchObject({ timeoutMs: 5_000 })
-    expect(String((runtime.last as { restricted?: { bootstrap?: string } }).restricted?.bootstrap)).toContain('globalThis.tools = tools')
+    expect(runtime.last?.restricted?.roots?.[0]?.setup).toContain('globalThis.tools = tools')
+    expect(runtime.last?.restricted?.roots?.[0]?.declaration).toContain('"read"(args:')
     expect(Object.keys(runtime.last!.bindings[0]!.functions)).toEqual(['read'])
     expect(await text(ctx.tools.execute({ ...input('run_code'), arguments: { code: 'return 1', description: 'x', sandbox_permissions: 'workspace-write', justification: 'wider' } })))
       .toMatch(/error: .*not available to a session on a tool plan/)

@@ -2,6 +2,7 @@ import { createContext, runInContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { contractVersion, navigation, type ToolNavigation } from '@deepseek-ai/dsh-tools/src/navigation.ts'
+import { restrictedSchema } from '../src/ptc.ts'
 
 type Entry = Parameters<typeof navigation>[0][number]
 
@@ -24,7 +25,11 @@ function sandbox(entries: Entry[], result: (name: string, args: unknown) => unkn
     calls.push([name, args])
     return Promise.resolve(result(name, args))
   }]))
-  const vm = createContext({ tools: Object.freeze(tools), inspect: (...values: unknown[]) => output.push(...values) })
+  const descriptions = new WeakMap<object, () => string>()
+  const vm = createContext({ tools: Object.freeze(tools),
+    register: (value: object, describe: () => string) => descriptions.set(value, describe),
+    inspect: (...values: object[]) => output.push(...values.map(value => descriptions.get(value)?.() ?? value)),
+  })
   const projection = navigation(entries)
   runInContext(projection.setup, vm)
   return {
@@ -39,6 +44,18 @@ function sandbox(entries: Entry[], result: (name: string, args: unknown) => unkn
 }
 
 describe('authorized SDK projection', () => {
+  it('keeps direct entry guidance independent from runtime-specific controls', () => {
+    expect(navigation([], ['context_compact']).system).toContain('Inspect compactable history')
+    expect(restrictedSchema(undefined).parameters.properties).not.toHaveProperty('timeoutMs')
+  })
+  it('declares the visible nested SDK, retaining aliases and quoted member keys', () => {
+    const sdk = navigation([entry('files', 'read', { name: 'read-text' }), entry('files.local', 'details'), entry('', 'ping')])
+    expect(sdk.declaration).toContain('declare const tools:')
+    expect(sdk.declaration).toContain('"read-text"(args:')
+    expect(sdk.declaration).toContain('"details"(args:')
+    expect(sdk.declaration).toContain('"ping"(args:')
+    expect(sdk.declaration).not.toContain('"read"(')
+  })
   it('versions effective inputs and outputs independently of prose, ordering and registration lifetime', () => {
     const fields = { type: 'object', properties: { description: { type: 'string' }, b: { enum: ['a', 'b'] } }, required: ['description', 'b'] }
     const version = (extra: Partial<ToolDefinition> = {}) => contractVersion(entry('files', 'read', {}, { parameters: fields, ...extra }))

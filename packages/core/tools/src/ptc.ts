@@ -767,6 +767,8 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
         // only the binding name. Native content and internal error metadata
         // stay outside the program-facing failure contract.
         if (outcome.isError) throw new Error(outcome.message)
+        // Restricted SDK declarations describe the canonical JSON result, including image metadata.
+        if (restricted) return outcome.value
         // FIXME: Let image-producing tools declare their program result adaptation.
         const usesProgramImage = name === 'read_image'
         if (usesProgramImage) {
@@ -793,6 +795,7 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
       // so a program can bind exactly what its prompt promised; sub-dispatch
       // re-resolves per call through the same view (exec.agent threads down).
       const entries = restricted ? registry.entries(planAgent) : undefined
+      const sdk = entries && navigation(entries)
       for (const schema of entries?.map(entry => entry.definition) ?? registry.schemas(exec.agent)) {
         if (schema.name === RUN_CODE_NAME) continue
         Object.defineProperty(functions, schema.name, { enumerable: true, value: binding(schema.name) })
@@ -822,8 +825,8 @@ export function createRunCodeTool(registry: ToolRuntime, options: RunCodeBridgeO
             program: args.code,
             discardCompletion: true,
             ...(runtime.retainsState && exec.agent !== undefined && !escalated ? { stateOwner: exec.agent } : {}),
-            ...entries !== undefined ? {
-              restricted: { bootstrap: navigation(entries).setup, onReference: key => references.add(key) },
+            ...sdk !== undefined ? {
+              restricted: { roots: [{ global: 'tools', setup: sdk.setup, get declaration() { return sdk.declaration }, onReference: key => references.add(key) }] },
             } : {},
             bindings: [{
               global: 'tools',

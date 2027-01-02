@@ -30,6 +30,8 @@ export interface Config {
   restrictedMemoryBytes?: number
   /** JavaScript stack a restricted program's guest may use, in bytes. */
   restrictedStackBytes?: number
+  /** Type-check restricted function bodies before execution. */
+  checkRestrictedBodies?: boolean
 }
 
 /** Configuration after Loader defaults and executable selection. */

@@ -136,6 +136,12 @@ type PtcProgramFormat = 'function-body' | 'repl' | 'script'
 
 `programFormat` 区分异步函数体、REPL 语句与脚本。REPL 与 Script 程序接受顶层 `await`、声明和末尾表达式，不支持顶层 `return`。Node Script 提供方转换顶层 await 并等待完成值；其[声明限制](../../packages/ptc-runtime/ptc-runtime-node/README.md#known-limitations-and-deferred-work)适用于转换后的程序。`retainsState` 独立于源码语法报告是否保留内存。`stateOwner` 是标识可选保留内存的进程内对象身份；不同对象相互隔离。消费者在所有者结束时等待 `release(owner)`；清理失败时该调用拒绝。省略所有者时仅执行一次，无状态提供方忽略所有权。[持久 Node 提供方](../../packages/ptc-runtime/ptc-runtime-node/README.md#persistent-repl)定义重置和恢复行为；保留对象不会进入持久 Session 格式。
 
+## 受限 TypeScript 项目
+
+`PtcRestrictedRun.project` 选择经过类型检查的虚拟项目。`program` 提供 `main.ts`。`PtcProject.format` 可选 `function-body`（顶层 `return` 和 `await`）或 `module`（等待默认导出）。`files` 把相对 TypeScript 路径映射到源码。`checkOnly` 只检查，不运行初始化代码。[Node 提供方](../../packages/ptc-runtime/ptc-runtime-node/README.md)规定支持的标准库、导入路径和限制。
+
+`PtcRestrictedRun.roots` 为参与的各绑定全局对象关联一个 `PtcRestrictedRoot`。每个根提供环境声明 `declaration`，可选可信 `setup` 和 `onReference`。运行时仅在本次求值内记录查阅对象身份。所有根和模块共享本次授权。setup 和 bootstrap 只接受可信宿主代码；提交的源码放入项目。
+
 ## 绑定：宿主函数作为程序全局变量
 
 每个 `PtcBindingNamespace` 成为一个异步可调用函数的全局对象；PTC 传入 `tools`。参数必须是无损 JSON；返回值还支持宿主签发的 `PtcImage` 值（带程序可读路径的已存图像，被选中检视时输出）与 `PtcInspectableValue` 值（未改动地检视时按宿主文本渲染的 JSON 对象或数组）。提供方强制各自的传输上限；seam 不设统一的绑定字节上限。可选错误类描述符创建程序可见的类型化拒绝，无需在运行时内点名消费方。绑定名是自有属性，因此 `__proto__` 不能遍历原型：
@@ -284,7 +290,7 @@ abstract resolve(request: PtcRunRequest): PtcRunSpec
 abstract run(spec: PtcRunSpec): Promise<PtcRunResult>
 ```
 
-Source: [`packages/ptc-runtime/ptc-runtime/src/index.ts:116`](../../packages/ptc-runtime/ptc-runtime/src/index.ts)
+Source: [`packages/ptc-runtime/ptc-runtime/src/index.ts:119`](../../packages/ptc-runtime/ptc-runtime/src/index.ts)
 
 <a id="ptc-runtime-events"></a>
 
@@ -305,5 +311,5 @@ A previously usable retained environment is permanently closed to further runs. 
 'ptc-runtime/state-lost'(loss: { runtime: PtcRuntime; owner: object }): void
 ```
 
-Source: [`packages/ptc-runtime/ptc-runtime/src/index.ts:105`](../../packages/ptc-runtime/ptc-runtime/src/index.ts)
+Source: [`packages/ptc-runtime/ptc-runtime/src/index.ts:108`](../../packages/ptc-runtime/ptc-runtime/src/index.ts)
 <!-- END GENERATED cordis-surface -->

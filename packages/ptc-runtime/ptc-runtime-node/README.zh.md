@@ -55,6 +55,7 @@ kind: "package-reference"
 | `maxTimeoutMs` | `600,000` | 解析器应用的经过时间截止上限 |
 | `maxOutputBytes` | `67,108,864` | 序列化输出与完成值或诊断的合计预算 |
 | `maxOldGenerationSizeMb` | `512` | V8 老生代堆上限，单位 MiB |
+| `checkRestrictedBodies` | `false` | 在执行前编译并检查受限函数体的类型，包括采用工具方案的 `run_code` |
 | `maxMessageBytes` | `134,217,728` | 控制消息、未完成绑定参数字节和排队控制写入的上限 |
 | `maxPendingCalls` | `128` | 同时进行的 Host 绑定调用数量上限 |
 | `stopGraceMs` | `3,000` | 终止进程前等待协作式停止确认的时间 |
@@ -127,7 +128,9 @@ Host 负责策略、截止时间、绑定查找和进程清理。子进程负责
 
 ### 受限程序
 
-`restricted` 在受限执行单元中运行程序：一个工作线程为每次运行创建一个 QuickJS 上下文并随该运行销毁，只暴露声明的绑定命名空间（无原型对象）、`inspect` 与绑定错误类——没有宿主全局、模块加载器、定时器或 I/O。程序是可擦除的 TypeScript 异步函数体，在宿主侧完成剥离。`restrictedMemoryBytes`（默认 256 MiB）与 `restrictedStackBytes`（默认 1 MiB）约束客户，`maxOutputBytes` 限制 `inspect` 输出，数值型 `timeoutMs`——省略时取 `timeoutMs` 默认值，`null` 被拒绝——包含绑定与审批等待。停止一次运行（截止、中止、销毁）会终止线程，因此忙循环不会卡住 Host，也没有状态、授权或迟到调用能跨运行存活；正常结束的线程被复用。结果携带 `output`（一个文本块，包含 `inspect` 打印的全部内容）与作为 `value` 的 JSON 完成值；失败为 `exception`、`timeout`、`abort`、`worker-exit`、`invalid-output` 或 `output-limit`。客户线程的 TypeScript 源码在 Node 的类型剥离下运行；构建产物 `lib/restricted-worker.js` 打包时将 QuickJS 保持为外部依赖。
+`restricted` 每次求值都在工作线程内创建新的 QuickJS 上下文。客体可用已声明的绑定、`inspect` 和绑定错误类，无法访问宿主全局对象、宿主模块、定时器或 I/O。默认由 Host 擦除异步函数体中的类型。`restrictedMemoryBytes`（256 MiB）和 `restrictedStackBytes`（1 MiB）限制客体，`maxOutputBytes` 限制 `inspect` 文本，数值型截止时间含编译、绑定及审批等待。省略时使用配置默认值，拒绝 `null`。中止、超时和销毁会终止线程。成功结束的线程可承载下一次全新的客体。结果含 `output` 和 JSON 完成值 `value`。
+
+`restricted.project` 显式选择[经过检查的入口](../../../docs/subsystems/ptc-runtime.md#restricted-typescript-projects)，优先于 `checkRestrictedBodies`。工作线程受 V8 堆限制，按需加载 TypeScript，使用严格模式、ES2022 标准库类型和传入的声明。最多接受 128 个额外的 `.ts` 文件，源码、依赖文件名及声明共计不超过 1 MiB UTF-8。路径段使用字母、数字、下划线和连字符，以相对 `.js` 路径导入。静态和动态导入仅解析到提交的源码。诊断标明原始位置；若异常栈有可映射的帧，运行时通过 source map 定位客体异常。编译错误会阻止整次求值。运行时失败保留已完成的操作。每个项目的类型检查都需要时间，不能据此授权。
 
 ### 启动与控制
 

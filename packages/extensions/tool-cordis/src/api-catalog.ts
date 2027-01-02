@@ -8639,8 +8639,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type PtcProgramFormat = \'function-body\' | \'repl\' | \'script\';',
   },
   {
+    name: 'PtcProject',
+    declaration: 'export interface PtcProject {\n    readonly format: \'function-body\' | \'module\';\n    readonly files?: Readonly<Record<string, string>>;\n    readonly checkOnly?: boolean;\n}',
+  },
+  {
+    name: 'PtcRestrictedRoot',
+    declaration: 'export interface PtcRestrictedRoot {\n    readonly global: string;\n    readonly declaration: string;\n    readonly setup?: string;\n    readonly onReference?: (key: string) => void;\n}',
+  },
+  {
     name: 'PtcRestrictedRun',
-    declaration: 'export interface PtcRestrictedRun {\n    bootstrap?: string;\n    onReference?: (key: string) => void;\n}',
+    declaration: 'export interface PtcRestrictedRun {\n    project?: PtcProject;\n    roots?: readonly PtcRestrictedRoot[];\n    bootstrap?: string;\n    onReference?: (key: string) => void;\n}',
   },
   {
     name: 'PtcRunFailure',
